@@ -127,7 +127,7 @@ body{background:#f8fafc;color:#0f172a;padding-bottom:calc(150px + env(safe-area-
 
 <script>
 'use strict';
-const VERSION = '1.0.0', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
+const VERSION = '1.0.1', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -319,21 +319,39 @@ function checkTxs(raw, b, cards = state.cards) {
 }
 const outTx = t => ({ fecha: t.date, tipo: t.type, categoria: t.cat, monto: t.amount, cuenta: t.acc || 'Flujo', nota: t.note, ...(t.pay ? { pago: payName(t.pay) } : {}), ...(t.link ? { enlace: t.link } : {}), ...(t.cut ? { corte: t.cut } : {}), ...(t.fac ? { factura: t.fac } : {}) });
 
+function adopt(raw) { // valida y usa una copia guardada; devuelve false si no sirve
+  try {
+    const d = JSON.parse(raw); let budget = null; if (d.budget) { const c = checkBudget(d.budget); if (c.errors.length) return false; budget = c.budget; }
+    state = { budget, txs: d.txs || [], closed: d.closed || {}, invs: d.invs || [], paid: d.paid || {}, goals: d.goals || [], debts: d.debts || [], cards: d.cards || [], stmts: d.stmts || [], lastPay: d.lastPay || '', tax: cleanTax(d.tax), pin: d.pin || null, hide: !!d.hide, pending: d.pending || 0, savedAt: d.savedAt || 0 };
+    cache.clear(); return true;
+  } catch (e) { return false; }
+}
 function load() {
   let raw = null;
   try { raw = localStorage.getItem(KEY); } catch (e) { toast('Este navegador no permite guardar datos'); }
-  if (!raw) return;
+  if (raw && !adopt(raw)) { broken = true; toast('No se pudieron leer los datos guardados. Restaura tu respaldo.'); }
+}
+// Segunda copia en IndexedDB: se escribe en el disco al instante, por si el celular se apaga justo después de guardar
+let broken = false, dbReady = null;
+const openDb = () => dbReady ||= new Promise((ok, no) => { const r = indexedDB.open(KEY, 1); r.onupgradeneeded = () => r.result.createObjectStore('datos'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+async function mirror(raw) {
+  try { const db = await openDb(); await new Promise((ok, no) => { const t = db.transaction('datos', 'readwrite', { durability: 'strict' }); raw === null ? t.objectStore('datos').delete('estado') : t.objectStore('datos').put(raw, 'estado'); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error); }); return true; } catch (e) { return false; }
+}
+async function recover() { // al abrir, usa la segunda copia si es más nueva o si la primera se dañó
   try {
-    const d = JSON.parse(raw), c = checkBudget(d.budget);
-    if (c.errors.length) throw 0;
-    state = { budget: c.budget, txs: d.txs, closed: d.closed || {}, invs: d.invs || [], paid: d.paid || {}, goals: d.goals || [], debts: d.debts || [], cards: d.cards || [], stmts: d.stmts || [], lastPay: d.lastPay || '', tax: cleanTax(d.tax), pin: d.pin || null, hide: !!d.hide, pending: d.pending || 0 };
-  } catch (e) { toast('No se pudieron leer los datos guardados. Restaura tu respaldo.'); }
+    const db = await openDb(), at = state.savedAt || 0, raw = await new Promise((ok, no) => { const q = db.transaction('datos').objectStore('datos').get('estado'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
+    if ((state.savedAt || 0) !== at) return; // la persona ya guardó algo
+    if (raw && (broken || (JSON.parse(raw).savedAt || 0) > at)) { if (adopt(raw)) { broken = false; try { localStorage.setItem(KEY, raw); } catch (e) {} render(); if (state.budget) resetForm(); switchTab('home'); lock(); } }
+    else if (!raw && at) mirror(JSON.stringify(state));
+  } catch (e) {}
 }
 function save() {
-  cache.clear();
-  try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
+  cache.clear(); state.savedAt = Math.max(Date.now(), (state.savedAt || 0) + 1); const raw = JSON.stringify(state); mirror(raw);
+  try { localStorage.setItem(KEY, raw); return true; }
   catch (e) { toast('No se pudo guardar. Descarga un respaldo ahora.'); return false; }
 }
+// Si la app está abierta en dos ventanas, la otra toma los cambios en vez de pisarlos
+addEventListener('storage', e => { if (e.key === KEY && e.newValue && adopt(e.newValue)) { render(); if (state.budget && !editId && tab !== 'add') resetForm(); if (['home', 'accounts', 'history', 'stats', 'start'].includes(tab)) switchTab(tab === 'start' ? 'home' : tab); } });
 
 // ---------- Rol de pagos (Ecuador) ----------
 const IESS_RATE = { publico: 11.45, privado: 9.45 }, RESERVE = 8.33, SBU = 500;
@@ -1275,7 +1293,7 @@ $('lockForm').addEventListener('submit', async e => {
   if (await hashPin(pin, state.pin.salt) === state.pin.hash) { fails = 0; $('lock').classList.add('hidden'); document.querySelectorAll('header,main,nav,#fab').forEach(x => x.style.visibility = ''); return; }
   if (++fails % 5 === 0) { blockedUntil = Date.now() + 30000; $('lockMsg').textContent = 'Demasiados intentos. Espera 30 segundos.'; } else $('lockMsg').textContent = 'PIN incorrecto.';
 });
-function forgotPin() { $('modal').style.zIndex = 80; modal('Olvidé mi PIN', 'Para entrar hay que borrar todos los datos de la app en este celular. Después podrás restaurar tu último respaldo. No se puede deshacer.', () => { try { localStorage.removeItem(KEY); } catch (_) {} location.reload(); }, 'Borrar datos'); }
+function forgotPin() { $('modal').style.zIndex = 80; modal('Olvidé mi PIN', 'Para entrar hay que borrar todos los datos de la app en este celular. Después podrás restaurar tu último respaldo. No se puede deshacer.', async () => { try { localStorage.removeItem(KEY); } catch (_) {} await mirror(null); location.reload(); }, 'Borrar datos'); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 60000) lock(); });
 
 // ---------- Trabajo con una IA ----------
@@ -1473,7 +1491,7 @@ function exportCSV() {
 
 // ---------- Arranque ----------
 $('nav').innerHTML = [['home', '🏠', 'Inicio'], ['add', '➕', 'Registrar'], ['accounts', '🏦', 'Cuentas'], ['history', '📋', 'Historial'], ['stats', '📊', 'Análisis']].map(([k, i, l]) => `<button data-tab="${k}" onclick="${k === 'add' ? 'resetForm();' : ''}switchTab('${k}')" class="flex flex-col items-center py-1"><span class="ico px-3 py-0.5 rounded-full text-base">${i}</span>${l}</button>`).join('');
-load(); render(); if (state.budget) resetForm(); switchTab('home'); lock();
+load(); render(); if (state.budget) resetForm(); switchTab('home'); lock(); recover();
 // La página no puede conectarse a internet; el service worker compara la versión publicada
 let asked = false;
 function checkUpdate(manual) {
