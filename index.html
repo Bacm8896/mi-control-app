@@ -43,8 +43,8 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 .row{display:flex;justify-content:space-between;gap:.75rem;padding:.35rem 0;border-bottom:1px solid #f0eef6}
 .warn{background:#ffe9ee;border-radius:.875rem;padding:.75rem;font-size:.875rem;font-weight:500;color:#a81f40}
 .note{background:#fff2cc;border-radius:.875rem;padding:.75rem;font-size:.8125rem;color:#6b4100}
-.cuy{width:112px;flex-shrink:0;overflow:visible}.coin{opacity:0}
-.in .coin{animation:in .9s ease-in}.out .coin{animation:out .9s ease-out}.in .body,.out .body{animation:hop .45s .55s}.out .body{animation-delay:0s}
+.pet{width:112px;display:block;flex-shrink:0;overflow:visible}.coin{opacity:0}
+.in .last{animation:pop 1.2s;transform-box:fill-box;transform-origin:center}@keyframes pop{0%,70%{transform:scale(0)}88%{transform:scale(1.25)}}.in .coin{animation:in .9s ease-in}.out .coin{animation:out .9s ease-out}.in .body,.out .body{animation:hop .45s .55s}.out .body{animation-delay:0s}
 @keyframes in{0%{opacity:1;transform:translateY(-46px)}65%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(14px)}}
 @keyframes out{0%{opacity:0;transform:translateY(12px)}30%{opacity:1;transform:translateY(-8px)}100%{opacity:0;transform:translate(34px,-46px)}}
 @keyframes hop{40%{transform:translateY(-6px)}70%{transform:translateY(2px)}}
@@ -151,7 +151,7 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 
 <script>
 'use strict';
-const VERSION = '1.1.1', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
+const VERSION = '1.2.0', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -598,7 +598,7 @@ const row = (a, b, cls = '') => `<div class="row"><span class="text-slate-600 mi
 const RED = 'text-rose-600', GREEN = 'text-emerald-700';
 const sorted = a => [...a].sort((p, q) => q.date.localeCompare(p.date) || q.id.localeCompare(p.id));
 function renderStart() {
-  $('view-start').innerHTML = `<div class="rounded-3xl bg-[var(--p)] text-white p-5"><div class="flex justify-center pb-2">${cuy('bien')}</div><h2 class="text-2xl font-bold">Sabe cuánto puedes gastar hoy</h2>
+  $('view-start').innerHTML = `<div class="rounded-3xl bg-[var(--p)] text-white p-5"><div class="flex justify-center pb-2">${husky('bien', .75)}</div><h2 class="text-2xl font-bold">Sabe cuánto puedes gastar hoy</h2>
       <p class="text-sm text-white/90 mt-2">Escribe tus ingresos, gastos y ahorros. La app calcula cuánto te queda libre.</p></div>
     <div class="card p-4 space-y-3"><h2 class="font-bold">¿Cómo quieres empezar?</h2>
       <button onclick="openWizard()" class="btn blue w-full">Llenar paso a paso</button>
@@ -606,16 +606,37 @@ function renderStart() {
       <button onclick="$('importInput').click()" class="btn gray w-full">Subir un archivo o respaldo</button></div>
     <p class="text-xs text-slate-500 px-1">Tus datos se guardan solo en este navegador. Nadie más los recibe, tampoco quien te compartió la app.</p>`;
 }
-// Cuy alcancía: dibujo original de la app
-function cuy(mood) {
-  const eye = { bien: '<path d="M80 45q4-5 8 0" fill="none" stroke="#33203f" stroke-width="3" stroke-linecap="round"/>', ojo: '<circle cx="84" cy="44" r="3.6" fill="#33203f"/><circle cx="85.300" cy="42.700" r="1.200" fill="#fff"/><path d="M79 35l9 2" stroke="#33203f" stroke-width="2.500" stroke-linecap="round"/>', mal: '<circle cx="84" cy="45" r="3.600" fill="#33203f"/><path d="M79 38l9-4" stroke="#33203f" stroke-width="2.500" stroke-linecap="round"/><path d="M91 40q4 5 0 7t-3-2z" fill="#8fd3ff"/>', duerme: '<path d="M80 45h8" stroke="#33203f" stroke-width="3" stroke-linecap="round"/><text x="92" y="22" font-size="13" font-weight="700" fill="#ffc83d">z</text><text x="101" y="13" font-size="10" font-weight="700" fill="#ffc83d">z</text>' }[mood];
-  const mouth = mood === 'mal' ? '<path d="M96 60q3-4 7-2"' : mood === 'ojo' ? '<path d="M96 59h6"' : '<path d="M95 57q4 5 8 1"';
-  return `<svg class="cuy" viewBox="0 0 116 88" aria-hidden="true"><g class="body"><ellipse cx="34" cy="80" rx="9" ry="5" fill="#e79aa0"/><ellipse cx="76" cy="80" rx="9" ry="5" fill="#e79aa0"/>
-    <path d="M10 60C8 34 28 20 52 20c10 0 16-3 26-1 18 3 31 18 32 34 1 8-5 13-13 15-8 9-22 12-42 12C28 80 11 78 10 60z" fill="#d98b43"/><path d="M40 20.700c-9 14-8 42 3 59 5 .3 14 .3 19 0-8-18-8-43 1-59.800-8 .200-15-.6-23 .8z" fill="#fff4e3"/><path d="M76 20c13-2 32 12 34 33 1 8-6 14-14 15-10-10-19-28-20-48z" fill="#8a4b2b" opacity=".32"/>
-    <path d="M66 25c-4-10 5-15 10-9 3 4 1 9-3 11z" fill="#8a4b2b"/><path d="M69 23c-2-5 3-7 5-4" fill="none" stroke="#e79aa0" stroke-width="3" stroke-linecap="round"/><ellipse cx="106" cy="50" rx="3.600" ry="2.800" fill="#e0707c"/><circle cx="88" cy="55" r="4.500" fill="#f29c8f" opacity=".65"/>${eye}${mouth} fill="none" stroke="#33203f" stroke-width="2.200" stroke-linecap="round"/></g>
-    <g class="coin"><circle cx="46" cy="14" r="8" fill="#ffc83d" stroke="#c98a00" stroke-width="2"/><path d="M46 10v8" stroke="#c98a00" stroke-width="2" stroke-linecap="round"/></g><rect class="body" x="37" y="20" width="18" height="4" rx="2" fill="#33203f"/></svg>`;
+// Husky alcancía: dibujo original de la app. La barriga se llena según el ritmo de gasto.
+const PILE = [[47, 121], [60, 122.5], [73, 121], [40.5, 111], [53.5, 111.5], [66.5, 111.5], [79.5, 111], [36.5, 101], [48.2, 101], [60, 101], [71.8, 101], [83.5, 101], [41, 91], [53.7, 91], [66.3, 91], [79, 91], [48, 81.5], [60, 81], [72, 81.5]];
+const coinAt = (x, y, r = 6.4) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#ffc83d" stroke="#c98a00" stroke-width="1.8"/><path d="M${x} ${y - 2.6}v5.2" stroke="#c98a00" stroke-width="1.8" stroke-linecap="round"/>`;
+function husky(mood, level) {
+  const K = '#2b2140', n = Math.round(Math.max(0, Math.min(1, level)) * PILE.length), both = f => f(45) + f(75);
+  const open = both(x => `<circle cx="${x}" cy="41" r="4.6" fill="#7fd0ff"/><circle cx="${x}" cy="41" r="2.7" fill="${K}"/><circle cx="${x + 1.2}" cy="39.700" r="1" fill="#fff"/>`), line = `fill="none" stroke="${K}" stroke-width="2.6" stroke-linecap="round"`;
+  const eyes = { bien: both(x => `<path d="M${x - 4.500} 42q4.500-6 9 0" ${line}/>`), ojo: open + `<path d="M40 33h9M71 31l9-1.500" ${line}/>`, mal: open + `<path d="M40 34l8-3M80 34l-8-3" ${line}/><path d="M82 43q4 6 0 8t-4-3z" fill="#8fd3ff"/>`, duerme: both(x => `<path d="M${x - 4.500} 41q4.500 4 9 0" ${line}/>`) + '<text x="99" y="18" font-size="14" font-weight="700" fill="#ffc83d">z</text><text x="109" y="7" font-size="11" font-weight="700" fill="#ffc83d">z</text>' }[mood];
+  const mouth = mood === 'bien' ? `<path d="M56 60h8v3.500a4 4 0 0 1-8 0z" fill="#ff7f8f"/><path d="M51 57.500q4.500 5 9 0 4.500 5 9 0" ${line}/>` : `<path d="M54 61q6 ${mood === 'mal' ? -5 : 0} 12 0" ${line}/>`;
+  return `<svg class="pet" viewBox="0 -6 120 140" aria-hidden="true"><g class="body">
+    <path d="M92 118c18 2 26-12 20-25-3-7-12-6-12 1 0 6 3 10-8 12z" fill="#5a6480"/><path d="M112 93c-3-7-12-6-12 1q6 4 12-1z" fill="#fff"/>
+    <path d="M30 66h60c9 12 11 28 9 42-2 16-16 24-39 24s-37-8-39-24c-2-14 0-30 9-42z" fill="#5a6480"/>
+    <ellipse cx="60" cy="101" rx="33" ry="29.500" fill="#fff"/><ellipse cx="60" cy="101" rx="30.500" ry="27.500" fill="#d8f0ff"/>
+    ${PILE.slice(0, n).map(([x, y], i) => `<g${i === n - 1 ? ' class="last"' : ''}>${coinAt(x, y)}</g>`).join('')}
+    <path d="M36 97q2-13 12-18" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".85"/>
+    <ellipse cx="35" cy="129" rx="12" ry="5.500" fill="#fff"/><ellipse cx="85" cy="129" rx="12" ry="5.500" fill="#fff"/><path d="M32 128v3M38 128v3M82 128v3M88 128v3" stroke="#c3c8d6" stroke-width="1.600" stroke-linecap="round"/>
+    <path d="M30 36l3-28q1-4 5-1l14 11zM90 36L87 8q-1-4-5-1L68 18z" fill="#5a6480"/><path d="M37 21l1.500-7 6 5.500zM83 21l-1.500-7-6 5.500z" fill="#f2a7ae"/>
+    <path d="M60 11c20 0 32 13 32 31S79 73 60 73 28 60 28 42s12-31 32-31z" fill="#5a6480"/><path d="M60 33c3-8 9-11 15-9 8 3 11 11 10 20-1 17-11 27-25 27S36 61 35 44c-1-9 2-17 10-20 6-2 12 1 15 9z" fill="#fff"/>
+    <circle cx="38" cy="51" r="4" fill="#ffb3b8"/><circle cx="82" cy="51" r="4" fill="#ffb3b8"/>${eyes}<path d="M54.500 49.500q5.500-3.500 11 0 0 5.500-5.500 7.500-5.500-2-5.500-7.500z" fill="${K}"/>${mouth}</g>
+    <g class="coin">${coinAt(60, 6, 8)}</g><rect class="body" x="50" y="13" width="20" height="4.500" rx="2.200" fill="${K}"/></svg>`;
 }
-function cuyCoin(dir) { const c = document.querySelector('#view-home .cuy'); if (!c) return; c.classList.remove('in', 'out'); void c.getBoundingClientRect(); c.classList.add(dir); }
+// Media barriga = vas justo al ritmo del mes. Sube si gastas menos de lo planeado o recibes dinero extra; baja si te adelantas.
+function belly(x, ym) {
+  const days = daysIn(ym), w = ym - nowYm(), d = w < 0 ? days : w > 0 ? 0 : new Date().getDate(), daily = x.caps.filter(t => t.diario);
+  const got = state.budget.ingresos.reduce((a, i) => a + (i.variable ? Math.min(amountAt(i, ym), sum(x.all.filter(t => t.type === 'ingreso' && t.cat === i.nombre && t.acc !== TAX))) : 0), 0);
+  const inside = x.other + daily.reduce((a, t) => a + t.spent, 0), over = x.caps.reduce((a, t) => a + (t.diario ? 0 : Math.max(0, t.spent - t.cap)), 0);
+  let gift = Math.max(0, x.extra - got), plan = x.daily + inside + over - gift; if (plan <= 0) { plan += gift; gift = 0; }
+  const v = plan > 0 ? .5 + d / days - (inside + over - gift) / plan : 0;
+  return Math.max(0, Math.min(x.libre < 0 ? .12 : 1, v));
+}
+function bellyInfo() { toast('Media barriga: vas al ritmo del mes. Más llena: gastas menos de lo planeado.'); }
+function petCoin(dir) { const c = document.querySelector('#view-home .pet'); if (!c) return; c.classList.remove('in', 'out'); void c.getBoundingClientRect(); c.classList.add(dir); }
 // Días seguidos anotando: cuenta el día en que se registró, o "Hoy no gasté"
 const localDay = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const loggedDays = () => new Set([...(state.days || []), ...state.txs.map(t => +t.id.split('_')[1]).filter(Boolean).map(localDay)]);
@@ -632,14 +653,14 @@ function renderHome() {
   }
   const canClose = w === 'past' || (w === 'now' && d >= 25), hero = closed ? x.result : x.libre, prev = month - 1;
   const prevOpen = prev >= ymNum(state.budget.inicio) && prev < nowYm() && !(ymStr(prev) in state.closed);
-  const short = side[0] === 'Te queda hoy' && side[2] < 0, mood = closed ? 'duerme' : x.libre < 0 ? 'mal' : short ? 'ojo' : 'bien', run = streak(), idle = w === 'now' && !loggedDays().has(isoToday());
-  const say = closed ? 'Mes cerrado. ¡Buen trabajo!' : x.libre < 0 ? 'Este mes falta dinero para lo planeado.' : short ? 'Por hoy ya fue suficiente. Mañana recuperas.' : run > 1 ? `¡Llevas ${run} días seguidos anotando!` : 'Vas bien. ¡Sigue así!';
+  const short = side[0] === 'Te queda hoy' && side[2] < 0, full = belly(x, month), mood = closed ? 'duerme' : x.libre < 0 ? 'mal' : short || full < .25 ? 'ojo' : 'bien', run = streak(), idle = w === 'now' && !loggedDays().has(isoToday());
+  const say = closed ? 'Mes cerrado. ¡Buen trabajo!' : x.libre < 0 ? 'Este mes falta dinero para lo planeado.' : short ? 'Por hoy ya fue suficiente. Mañana recuperas.' : full < .25 ? 'Vas gastando más rápido que el mes.' : run > 1 ? `¡Llevas ${run} días seguidos anotando!` : full > .9 ? '¡Barriga llena! Gastas menos de lo planeado.' : full > .6 ? 'Vas muy bien: gastas menos de lo planeado.' : 'Vas bien. ¡Sigue así!';
   const label = !closed ? 'Libre este mes' : x.result < 0 ? 'Exceso que pasa al mes siguiente' : dest ? `Sobrante enviado a ${esc(dest)}` : 'Sobrante que pasa al mes siguiente';
   $('view-home').innerHTML = `
   ${state.pending >= 20 ? `<div class="note flex justify-between items-center gap-3"><span>Tienes ${state.pending} cambios sin respaldar.</span><button onclick="exportJSON()" class="font-bold underline shrink-0">Respaldar</button></div>` : ''}
   ${prevOpen ? `<div class="note flex justify-between items-center gap-3"><span>Falta cerrar ${MONTHS[prev % 12].toLowerCase()}.</span><button onclick="setMonth(month-1)" class="font-bold underline shrink-0">Ir a cerrarlo</button></div>` : ''}
   <div class="rounded-3xl bg-[var(--p)] text-white p-5">
-    <div class="flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-sm font-medium">${label}</p><div id="hero" class="text-4xl font-bold leading-tight">${fmt(hero)}</div></div>${cuy(mood)}</div>
+    <div class="flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-sm font-medium">${label}</p><div id="hero" class="text-4xl font-bold leading-tight">${fmt(hero)}</div></div><button type="button" onclick="bellyInfo()" class="shrink-0" aria-label="Alcancía al ${Math.round(full * 100)} por ciento. Ver qué significa">${husky(mood, full)}</button></div>
     <p class="text-sm mt-1">${say}</p>
     <div class="mt-3 flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5" style="background:var(--sun);color:#3a2600"><span class="text-sm font-semibold">${side[0]}</span><span id="heroDay" class="text-xl font-bold">${side[1]}</span></div>
     ${x.expected ? `<p class="text-xs font-semibold mt-3">Incluye ${fmt(x.expected)} que aún no cobras</p>` : ''}
@@ -707,7 +728,7 @@ function quickCard(w) {
 function quickAdd(i) {
   const q = quickList[i], t = { id: newId(), type: 'gasto', amount: q.amount, cat: q.cat, acc: q.acc, date: isoToday(), note: q.note, pay: q.pay || '', ...(q.fac ? { fac: q.fac } : {}) };
   state.txs.push(t); state.pending++; const ok = save(); render();
-  if (ok) cuyCoin('out'); if (ok) toast(`${t.note || t.cat}: registrado`, () => { state.txs = state.txs.filter(x => x.id !== t.id); save(); render(); });
+  if (ok) petCoin('out'); if (ok) toast(`${t.note || t.cat}: registrado`, () => { state.txs = state.txs.filter(x => x.id !== t.id); save(); render(); });
 }
 function payments(ym) {
   const b = state.budget, paid = state.paid[ymStr(ym)] || [], x = compute(ym);
@@ -1153,7 +1174,7 @@ $('txForm').addEventListener('submit', e => {
   else if (acc[0] === '½') { const h = r2(amount / 2); state.txs.push(make(h, acc.slice(1))); if (amount > h) state.txs.push(make(r2(amount - h), '')); }
   else state.txs.push(make(amount, acc));
   const kind = type; state.pending++; const ok = save(); month = ymNum(date); resetForm(); render(); switchTab('home');
-  if (ok) { if (!old) cuyCoin(kind === 'ingreso' ? 'in' : 'out'); toast(kind === 'ingreso' ? '¡Moneda guardada!' : kind === 'gasto' ? '¡Anotado!' : 'Movimiento guardado'); }
+  if (ok) { if (!old) petCoin(kind === 'ingreso' ? 'in' : 'out'); toast(kind === 'ingreso' ? '¡Moneda guardada!' : kind === 'gasto' ? '¡Anotado!' : 'Movimiento guardado'); }
 });
 function editTx(id) {
   const t = state.txs.find(x => x.id === id); if (!t) return;
