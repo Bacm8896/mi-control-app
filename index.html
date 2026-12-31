@@ -152,7 +152,7 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 
 <script>
 'use strict';
-const VERSION = '1.0.2', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
+const VERSION = '1.1.0', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -233,6 +233,9 @@ function checkBudget(raw) {
         o.cambiosTasa = [];
         for (const c of Array.isArray(it.cambiosTasa) ? it.cambiosTasa : []) { const v = num(c?.tasa); if (!validDate(String(c?.desde)) || v === null || v > 50) err(sec, `"${nombre}": hay un cambio de interés inválido.`); else o.cambiosTasa.push({ desde: c.desde, tasa: v }); }
         o.cambiosTasa.sort((p, q) => p.desde.localeCompare(q.desde));
+      } else if (sec === 'gastosFijos' && it.credito) {
+        const c = checkCredit(it.credito, nombre, m => err(sec, m)); o.monto = 0;
+        if (c) { o.credito = c; o.monto = creditAt(c, ymNum(c.primera)); }
       } else o.monto = money('monto');
       if (sec === 'topes') {
         o.cada = DAYS.find(d => norm(d) === norm(it.cada)) || (norm(it.cada ?? 'mes') === 'mes' ? 'mes' : null);
@@ -260,6 +263,7 @@ function checkBudget(raw) {
         for (const c of ch) { const v = num(c?.monto); if (!validYm(c?.desde) || v === null) err(sec, `"${nombre}": cada cambio necesita mes (2027-10) y monto.`); else o.cambios.push({ desde: c.desde, monto: v }); }
         o.cambios.sort((p, q) => p.desde.localeCompare(q.desde));
       }
+      if (o.credito) { o.desde = o.credito.primera; o.hasta = ymStr(creditEnd(o.credito)); o.cambios = []; delete o.cadaMeses; delete o.primerPago; }
       b[sec].push(o);
     }
   }
@@ -379,6 +383,29 @@ function save() {
 // Si la app está abierta en dos ventanas, la otra toma los cambios en vez de pisarlos
 addEventListener('storage', e => { if (e.key === KEY && e.newValue && adopt(e.newValue)) { render(); if (state.budget && !editId && tab !== 'add') resetForm(); if (['home', 'accounts', 'history', 'stats', 'start'].includes(tab)) switchTab(tab === 'start' ? 'home' : tab); } });
 
+// ---------- Préstamos ----------
+// Tarifario BIESS 2026, quirografario nuevo para afiliados: [hasta cuántos meses, tasa nominal]. Revisar cada semestre
+const BIESS_Q = [[6, 6.5], [9, 7.5], [12, 8.5], [48, 11], [60, 12.99]];
+const isQuiro = n => /quirografario/i.test(n), quiroRate = n => BIESS_Q.find(([m]) => n <= m)?.[1] ?? null;
+const newCredit = () => ({ monto: '', fecha: '', plazo: '', tasa: '', tipo: 'fija', primera: '' });
+const creditEnd = c => ymNum(c.primera) + c.plazo - 1;
+function creditAt(c, ym) { // cuota de un mes; 0 fuera del plazo
+  const k = ym - ymNum(c.primera), n = c.plazo, i = c.tasa / 1200; if (k < 0 || k >= n) return 0;
+  return c.tipo === 'baja' ? r2(c.monto / n + c.monto * (1 - k / n) * i) : r2(i ? c.monto * i / (1 - (1 + i) ** -n) : c.monto / n);
+}
+function creditOwed(c, ym) { // capital pendiente antes de pagar la cuota de ese mes
+  const k = Math.max(0, Math.min(c.plazo, ym - ymNum(c.primera))), n = c.plazo, i = c.tasa / 1200;
+  return r2(c.tipo === 'baja' || !i ? c.monto * (1 - k / n) : c.monto * ((1 + i) ** n - (1 + i) ** k) / ((1 + i) ** n - 1));
+}
+function checkCredit(c, nombre, bad) { // devuelve null si falta algo
+  if (!c || typeof c !== 'object') return bad(`"${nombre}": los datos del préstamo no son válidos.`), null;
+  const monto = num(c.monto), plazo = Number(c.plazo), okP = Number.isInteger(plazo) && plazo >= 1 && plazo <= 360, fecha = String(c.fecha ?? ''); let ok = true; const no = m => { ok = false; bad(`"${nombre}": ${m}`); };
+  if (!monto) no('escribe cuánto te prestaron.'); if (!okP) no('escribe el plazo en meses.'); if (!validDate(fecha)) no('indica la fecha en que te dieron el préstamo.');
+  let tasa = c.tasa === '' || c.tasa == null ? (isQuiro(nombre) && okP ? quiroRate(plazo) : null) : num(c.tasa); if (okP && (tasa === null || tasa > 50)) no('escribe la tasa de interés anual, por ejemplo 15.6.');
+  if (c.primera && !validYm(c.primera)) no('el mes de la primera cuota debe tener la forma 2027-02.'); else if (c.primera && ok && c.primera < fecha.slice(0, 7)) no('la primera cuota no puede ser anterior al préstamo.');
+  return ok ? { monto, fecha, plazo, tasa, tipo: c.tipo === 'baja' ? 'baja' : 'fija', primera: c.primera || ymStr(ymNum(fecha) + 1) } : null;
+}
+
 // ---------- Rol de pagos (Ecuador) ----------
 const IESS_RATE = { publico: 11.45, privado: 9.45 }, RESERVE = 8.33, SBU = 500;
 // Los décimos pagan aporte al IESS por lo ganado desde enero de 2027. Si la regla cambia, poner aquí el último mes en que se aplicó (año * 12 + mes - 1)
@@ -399,7 +426,9 @@ function checkRol(r, nombre, err) {
   o.sbu = num(r.sbu ?? SBU) || SBU; o.otros = num(r.otros === '' ? 0 : r.otros ?? 0); if (o.otros === null) { err('ingresos', `"${nombre}": "otros descuentos" no es válido.`); o.otros = 0; }
   o.prestamos = [];
   for (const l of Array.isArray(r.prestamos) ? r.prestamos : []) {
-    const n = String(l?.nombre ?? '').trim().slice(0, 40) || 'Préstamo', cuota = num(l?.cuota), fin = l?.cuotaFinal === '' || l?.cuotaFinal == null ? null : num(l.cuotaFinal);
+    const n = String(l?.nombre ?? '').trim().slice(0, 40) || 'Préstamo';
+    if (l?.credito) { const c = checkCredit(l.credito, n, m => err('ingresos', m)); if (c) o.prestamos.push({ nombre: n, credito: c, hasta: ymStr(creditEnd(c)) }); continue; }
+    const cuota = num(l?.cuota), fin = l?.cuotaFinal === '' || l?.cuotaFinal == null ? null : num(l.cuotaFinal);
     if (!cuota) err('ingresos', `"${n}": escribe la cuota mensual.`); if (!validYm(l?.hasta)) err('ingresos', `"${n}": indica el mes de la última cuota.`);
     if (l?.cuotaFinal && fin === null) err('ingresos', `"${n}": la última cuota no es válida.`);
     if (cuota && validYm(l?.hasta)) o.prestamos.push({ nombre: n, cuota, cuotaFinal: fin, hasta: l.hasta });
@@ -415,12 +444,12 @@ function rolAt(it, pm) {
   const part = !r.ingreso || pm > year ? 1 : pm < year ? 0 : Math.min(30, 31 - Math.min(30, +r.ingreso.slice(8))) / 30;
   const reserve = r2(bruto * RESERVE / 100 * part), d3 = r.decimo3 === 'mensual' ? r2(bruto / 12) : 0, d4 = r.decimo4 === 'mensual' ? r2(r.sbu / 12) : 0;
   const start = it.desde ? ymNum(it.desde) : pm;
-  const loans = r.prestamos.filter(l => pm <= ymNum(l.hasta)).map(l => ({ nombre: l.nombre, monto: loanAt(l, start, pm) }));
+  const loans = r.prestamos.filter(l => pm <= ymNum(l.hasta)).map(l => ({ nombre: l.nombre, monto: loanAt(l, start, pm) })).filter(l => l.monto);
   const iess = r2(bruto * rate), iessDec = taxedDecimo(r, pm) ? r2((d3 + d4) * rate) : 0;
   return { bruto, sueldo, com, comReal: r.comisiones.some(c => ymNum(c.mes) === pm), rate: IESS_RATE[r.sector], iess, reserve, part, saved: r.fondos === 'acumulado', d3, d4, iessDec, loans, otros: r.otros, net: r2(bruto + (r.fondos === 'mensual' ? reserve : 0) + d3 + d4 - iess - iessDec - r.otros - loans.reduce((a, l) => a + l.monto, 0)) };
 }
 // En el sistema alemán la cuota baja un poco cada mes, de la primera a la última
-function loanAt(l, start, pm) { const n = ymNum(l.hasta) - start; return l.cuotaFinal === null || l.cuotaFinal === undefined || n <= 0 ? l.cuota : r2(l.cuota + (l.cuotaFinal - l.cuota) * Math.max(0, pm - start) / n); }
+function loanAt(l, start, pm) { if (l.credito) return creditAt(l.credito, pm); const n = ymNum(l.hasta) - start; return l.cuotaFinal === null || l.cuotaFinal === undefined || n <= 0 ? l.cuota : r2(l.cuota + (l.cuotaFinal - l.cuota) * Math.max(0, pm - start) / n); }
 const rolMonth = (it, ym) => ym - (it.rol.cobro === 'siguiente' ? 1 : 0);
 // Décimos acumulados que se pagan en un mes
 function decimosAt(it, pm) {
@@ -543,6 +572,7 @@ function checkCards(raw) {
 // ---------- Cálculos ----------
 function amountAt(it, ym) {
   if (it.rol) return rolAt(it, rolMonth(it, ym))?.net ?? 0;
+  if (it.credito) return creditAt(it.credito, ym);
   if (!active(it, ym)) return 0;
   if (it.cadaMeses > 1) { if (!validYm(it.primerPago)) return 0; const gap = ym - ymNum(it.primerPago); if (gap < 0 || gap % it.cadaMeses) return 0; }
   return changed(it, ym);
@@ -904,11 +934,11 @@ function debtsHTML() {
   const now = Math.max(nowYm(), ymNum(state.budget.inicio));
   const list = [...state.budget.gastosFijos.filter(g => g.hasta && ymNum(g.hasta) >= now).map(g => {
       let n = 0, total = 0; for (let m = now; m <= ymNum(g.hasta); m++) { const v = amountAt(g, m); if (v && !(m === now && (state.paid[ymStr(m)] || []).includes(g.nombre))) { n++; total += v; } }
-      return { nombre: g.nombre, n, total, hasta: g.hasta, free: g.cadaMeses > 1 ? 0 : amountAt(g, ymNum(g.hasta)), from: 'Está en tus gastos fijos' }; }),
-    ...state.budget.ingresos.filter(i => i.rol).flatMap(i => i.rol.prestamos.filter(l => ymNum(l.hasta) >= now).map(l => { let total = 0; const st = ymNum(i.desde), from = Math.max(now, st), end = ymNum(l.hasta); for (let m = from; m <= end; m++) total += loanAt(l, st, m); return { nombre: l.nombre, n: end - from + 1, total, hasta: l.hasta, free: loanAt(l, st, end), from: 'Se descuenta de tu sueldo' }; })),
+      return { nombre: g.nombre, n, total, hasta: g.hasta, free: g.cadaMeses > 1 ? 0 : amountAt(g, ymNum(g.hasta)), credit: g.credito, from: 'Está en tus gastos fijos' }; }),
+    ...state.budget.ingresos.filter(i => i.rol).flatMap(i => i.rol.prestamos.filter(l => ymNum(l.hasta) >= now).map(l => { let total = 0; const st = ymNum(i.desde), from = Math.max(now, st, l.credito ? ymNum(l.credito.primera) : 0), end = ymNum(l.hasta); for (let m = from; m <= end; m++) total += loanAt(l, st, m); return { nombre: l.nombre, n: end - from + 1, total, hasta: l.hasta, free: loanAt(l, st, end), credit: l.credito, from: 'Se descuenta de tu sueldo' }; })),
     ...state.debts.map((d, i) => { const n = Math.max(0, ymNum(d.hasta) - now + 1); return { nombre: d.nombre, n, total: n * d.cuota, hasta: d.hasta, free: d.cuota, i, from: 'Solo informativa: no se descuenta de tu dinero libre' }; })].sort((a, b) => a.hasta.localeCompare(b.hasta));
   return `<h2 class="font-bold px-1 pt-2">Deudas</h2>${list.map(d => `<div class="card p-4 space-y-1 text-xs"><div class="flex justify-between gap-2"><h3 class="text-sm font-bold">${esc(d.nombre)}</h3><span class="font-semibold shrink-0">${d.n ? `Queda${d.n > 1 ? 'n' : ''} ${d.n} cuota${d.n > 1 ? 's' : ''}` : 'Terminada'}</span></div>
-    ${row('Por pagar, aproximado', fmt(d.total))}${row('Última cuota', ymName(ymNum(d.hasta)))}${d.free ? row('Al terminar liberas', fmt(d.free) + ' al mes', GREEN) : ''}<p class="text-slate-500 pt-1">${d.from}</p>
+    ${row('Por pagar, aproximado', fmt(d.total))}${d.credit ? row('De eso, intereses', fmt(Math.max(0, d.total - creditOwed(d.credit, creditEnd(d.credit) - d.n + 1)))) : ''}${row('Última cuota', ymName(ymNum(d.hasta)))}${d.free ? row('Al terminar liberas', fmt(d.free) + ' al mes', GREEN) : ''}<p class="text-slate-500 pt-1">${d.from}</p>
     ${d.i != null ? `<div class="flex gap-2 pt-1"><button onclick="openExtra('debt',${d.i})" class="btn gray flex-1">Editar</button><button onclick="delExtra('debt',${d.i})" class="btn red flex-1">Borrar</button></div>` : ''}</div>`).join('')}
     <button onclick="openExtra('debt',-1)" class="btn soft w-full">Agregar deuda</button><p class="text-xs text-slate-500 px-1">Un gasto fijo con último mes aparece aquí solo. Los préstamos de tu rol de pagos, también. Agrega a mano solo las que paga otra persona.</p>`;
 }
@@ -1204,9 +1234,45 @@ let D = null, step = -1; // step -1 = todos los apartados a la vez
 const STEPS = Object.keys(SECTIONS);
 const blank = (sec, nombre = '') => ({ nombre, monto: '', cambios: [], ...(sec === 'topes' ? { cada: 'mes', diario: /personal|salidas/i.test(nombre) } : {}), ...(sec === 'cuentas' ? { tipo: 'ahorro', saldoInicial: '', aporteExterno: '', tasa: '', dia: 1, cambiosTasa: [] } : {}) });
 function openWizard() { if (!D || step < 0) D = { inicio: ymStr(nowYm()), ingresos: [], gastosFijos: [], topes: [], cuentas: [], ingresosExtra: ['Décimo tercero', 'Décimo cuarto'], sobranteA: '' }; step = 0; renderEditor(); switchTab('settings'); }
-function openSettings() { D = clone(state.budget); STEPS.forEach(s => D[s].forEach(i => { i._old = i.nombre; if (s === 'cuentas') i.tasa = i._rate = i.cambiosTasa.at(-1)?.tasa ?? i.tasa; })); step = -1; renderEditor(); switchTab('settings'); }
+function openSettings() { D = clone(state.budget); for (const l of D.ingresos.flatMap(i => i.rol?.prestamos || [])) if (l.credito && isQuiro(l.nombre) && l.credito.tasa === quiroRate(l.credito.plazo)) l.credito.tasa = ''; STEPS.forEach(s => D[s].forEach(i => { i._old = i.nombre; if (s === 'cuentas') i.tasa = i._rate = i.cambiosTasa.at(-1)?.tasa ?? i.tasa; })); step = -1; renderEditor(); switchTab('settings'); }
 const ROL_Q = [['sector', '¿Dónde trabajas?', [['privado', 'Empresa privada (9,45%)'], ['publico', 'Sector público (11,45%)']]], ['cobro', '¿Qué mes pagas con ese sueldo?', [['siguiente', 'El siguiente al que cobro'], ['mismo', 'El mismo en que cobro']]],
   ['fondos', 'Fondos de reserva', [['mensual', 'Me los pagan cada mes'], ['acumulado', 'Se acumulan en el IESS']]], ['decimo3', 'Décimo tercero', [['acumulado', 'Acumulado, en diciembre'], ['mensual', 'Me lo pagan cada mes']]], ['decimo4', 'Décimo cuarto', [['acumulado', 'Acumulado, una vez al año'], ['mensual', 'Me lo pagan cada mes']]], ['region', '¿Cuándo pagan el décimo cuarto?', [['sierra', 'Agosto (Sierra y Amazonía)'], ['costa', 'Marzo (Costa y Galápagos)']]]];
+const keyOf = (s, i, l) => `cr_${s}_${i}_${l ?? ''}`;
+const loanOf = (s, i, l) => l == null || l === '' ? D[s][i] : D[s][i].rol.prestamos[l];
+function creditFields(s, i, l) {
+  const it = loanOf(s, i, l), c = it.credito, at = k => `data-s="${s}" data-i="${i}" data-cr="${k}"${l != null ? ` data-l="${l}"` : ''}`;
+  const f = (k, t, type, x) => `<label class="lbl">${t}<input type="${type}" value="${esc(c[k] ?? '')}" ${x} ${at(k)} class="field"></label>`, q = isQuiro(it.nombre);
+  const rate = f('tasa', 'Interés anual (%)', 'number', `inputmode="decimal" min="0" max="50" step="0.01" placeholder="${q ? 'Automático' : 'Ej. 15.60'}"`) + `<p class="text-xs text-slate-500">${q ? 'Vacío usa la tasa actual del BIESS para tu plazo. Si tu préstamo tiene otra, escríbela.' : 'Está en tu contrato o tabla de pagos. Usa la tasa nominal.'}</p>`;
+  return `<div class="grid grid-cols-2 gap-2">${f('monto', 'Monto ($)', 'number', 'inputmode="decimal" min="0" step="0.01" placeholder="1500"')}${f('plazo', 'Plazo en meses', 'number', 'inputmode="numeric" min="1" max="360" step="1" placeholder="24"')}</div>
+    ${f('fecha', '¿Qué día te lo dieron?', 'date', '')}
+    ${q ? '' : rate}<details ${(q && c.tasa !== '') || c.tipo === 'baja' || c.primera ? 'open' : ''}><summary class="text-xs font-semibold text-[var(--p)] py-1">${q ? 'Cambiar interés, tipo de cuota o inicio' : 'Cambiar tipo de cuota o inicio'}</summary><div class="space-y-2 pt-2">${q ? rate : ''}
+    <label class="lbl">¿Cómo es la cuota?<select ${at('tipo')} class="field"><option value="fija" ${c.tipo !== 'baja' ? 'selected' : ''}>Siempre igual (francesa)</option><option value="baja" ${c.tipo === 'baja' ? 'selected' : ''}>Baja cada mes (alemana)</option></select></label>
+    ${f('primera', 'Mes de la primera cuota', 'month', 'placeholder="2027-02"')}<p class="text-xs text-slate-500">Si lo dejas vacío, se cuenta desde el mes siguiente al préstamo.</p></div></details>
+    <div id="${keyOf(s, i, l)}" class="bg-[var(--soft)] rounded-xl p-3 text-xs">${creditPreview(s, i, l)}</div>
+    <button type="button" onclick="toggleCredit('${s}',${i},${l ?? null})" class="text-xs font-semibold text-[var(--p)] py-1 text-left">Ya sé la cuota, prefiero escribirla</button>`;
+}
+function creditPreview(s, i, l) {
+  const it = loanOf(s, i, l), miss = [], c = checkCredit(it.credito, it.nombre || 'Préstamo', m => miss.push(m));
+  if (!c) return `<p class="text-slate-600">${it.credito.monto && it.credito.plazo && it.credito.fecha ? esc(miss[0].replace(/^".*?": /, '').replace(/^./, x => x.toUpperCase())) : 'Llena el monto, el plazo y la fecha para ver tu cuota.'}</p>`;
+  const a = ymNum(c.primera), z = creditEnd(c), now = Math.max(a, validYm(D.inicio) ? ymNum(D.inicio) : a); let total = 0, left = 0; for (let m = a; m <= z; m++) { const v = creditAt(c, m); total += v; if (m >= now) left += v; }
+  return row('Interés anual', c.tasa + '%') + (c.tipo === 'baja' ? row('Primera cuota', fmt(creditAt(c, a))) + row('Última cuota', fmt(creditAt(c, z))) : row('Cuota mensual', fmt(creditAt(c, a)))) + row('Empiezas a pagar', ymName(a)) + row('Terminas', ymName(z)) + row('Intereses en total', fmt(Math.max(0, total - c.monto))) +
+    (now > z ? '<p class="pt-2 font-semibold">Este préstamo ya terminó.</p>' : row(`Cuota de ${ymName(now).toLowerCase()}`, `${fmt(creditAt(c, now))} · ${now - a + 1} de ${c.plazo}`) + row('Te falta pagar', fmt(left))) + '<p class="pt-2 text-slate-600">No incluye seguros. Si tu tabla de pagos dice otra cuota, escríbela tú.</p>';
+}
+function toggleCredit(s, i, l) {
+  const it = loanOf(s, i, l);
+  if (!it.credito) it.credito = newCredit();
+  else {
+    const c = checkCredit(it.credito, it.nombre || 'Préstamo', () => {}); delete it.credito;
+    const a = c && ymNum(c.primera), z = c && creditEnd(c), from = c && Math.min(z, Math.max(a, validYm(D.inicio) ? ymNum(D.inicio) : a)), v = c ? creditAt(c, from) : '';
+    it.hasta = c ? ymStr(z) : ''; if (l == null) { it.monto = v; it.cambios = []; delete it.desde; it._open = 1; } else { it.cuota = v; it.cuotaFinal = c?.tipo === 'baja' ? creditAt(c, z) : ''; }
+  }
+  renderEditor();
+}
+function addLoan() { let n = 1, name; do name = 'Préstamo del banco' + (n > 1 ? ' ' + n : ''); while (n++ && D.gastosFijos.some(g => norm(g.nombre) === norm(name))); D.gastosFijos.push({ ...blank('gastosFijos', name), credito: newCredit() }); renderEditor(); }
+function loanCard(it, i) {
+  return `<div class="border border-slate-200 rounded-xl p-3 space-y-3"><div class="flex gap-2 items-end"><label class="lbl flex-1 min-w-0">Nombre<input type="text" maxlength="40" value="${esc(it.nombre)}" data-s="gastosFijos" data-i="${i}" data-k="nombre" class="field"></label><button type="button" onclick="delItem('gastosFijos',${i})" class="btn red" aria-label="Quitar préstamo">✕</button></div>
+    ${creditFields('gastosFijos', i)}<label class="lbl">Día de pago (opcional)<input type="number" inputmode="numeric" min="1" max="31" step="1" value="${esc(it.diaPago ?? '')}" data-s="gastosFijos" data-i="${i}" data-k="diaPago" class="field"></label></div>`;
+}
 function rolCard(it, i) {
   const at = (k, l) => `data-s="ingresos" data-i="${i}" data-r="${k}"${l != null ? ` data-l="${l}"` : ''}`, r = it.rol;
   const f = (k, l, t, v, x = '', n) => `<label class="lbl">${l}<input type="${t}" value="${esc(v ?? '')}" ${x} ${at(k, n)} class="field"></label>`, money = 'inputmode="decimal" min="0" step="0.01" placeholder="0.00"';
@@ -1219,8 +1285,8 @@ function rolCard(it, i) {
     <label class="lbl">¿Te descuentan IESS de los décimos?<select ${at('iessDecimo')} class="field"><option value="ley" ${r.iessDecimo !== 'no' ? 'selected' : ''}>Sí, según la ley vigente</option><option value="no" ${r.iessDecimo === 'no' ? 'selected' : ''}>No, en mi rol no aparece</option></select></label><p class="text-xs text-slate-500">Se aplica a lo ganado desde enero de 2027.</p>
     ${r.sector === 'privado' ? `<label class="lbl">¿Ganas comisiones u horas extra?<select ${at('comisiona')} class="field"><option value="no" ${r.comisiona !== 'si' ? 'selected' : ''}>No</option><option value="si" ${r.comisiona === 'si' ? 'selected' : ''}>Sí, varían cada mes</option></select></label>${r.comisiona === 'si' ? f('comision', '¿Cuánto ganas de comisión en un mes malo? ($)', 'number', r.comision || '', money) + '<p class="text-xs text-slate-500">Cada mes anotas la real. Cuenta para el IESS, los fondos de reserva y el décimo tercero.</p>' : ''}` : ''}
     <p class="lbl pt-1">Préstamos que te descuentan del sueldo</p>
-    ${r.prestamos.map((l, n) => `<div class="bg-slate-50 rounded-xl p-3 space-y-2"><div class="flex gap-2 items-end"><div class="flex-1 min-w-0">${f('nombre', 'Préstamo', 'text', l.nombre, 'maxlength="40"', n)}</div><button type="button" onclick="D.ingresos[${i}].rol.prestamos.splice(${n},1);renderEditor()" class="btn red" aria-label="Quitar préstamo">✕</button></div><div class="grid grid-cols-2 gap-2">${f('cuota', 'Cuota mensual', 'number', l.cuota, money, n)}${f('cuotaFinal', 'Última cuota, si baja', 'number', l.cuotaFinal, money, n)}</div>${f('hasta', 'Mes de la última cuota', 'month', l.hasta, 'placeholder="2027-09"', n)}</div>`).join('')}
-    <div class="flex flex-wrap gap-2">${['Quirografario BIESS', 'Hipotecario BIESS', 'Otro préstamo'].map(t => `<button type="button" onclick="D.ingresos[${i}].rol.prestamos.push({nombre:'${t}',cuota:'',cuotaFinal:'',hasta:''});renderEditor()" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ ${t}</button>`).join('')}</div>
+    ${r.prestamos.map((l, n) => `<div class="bg-slate-50 rounded-xl p-3 space-y-2"><div class="flex gap-2 items-end"><div class="flex-1 min-w-0">${f('nombre', 'Préstamo', 'text', l.nombre, 'maxlength="40"', n)}</div><button type="button" onclick="D.ingresos[${i}].rol.prestamos.splice(${n},1);renderEditor()" class="btn red" aria-label="Quitar préstamo">✕</button></div>${l.credito ? creditFields('ingresos', i, n) : `<div class="grid grid-cols-2 gap-2">${f('cuota', 'Cuota mensual', 'number', l.cuota, money, n)}${f('cuotaFinal', 'Última cuota, si baja', 'number', l.cuotaFinal, money, n)}</div>${f('hasta', 'Mes de la última cuota', 'month', l.hasta, 'placeholder="2027-09"', n)}<button type="button" onclick="toggleCredit('ingresos',${i},${n})" class="text-xs font-semibold text-[var(--p)] py-1 text-left">Calcular con el monto y la fecha</button>`}</div>`).join('')}
+    <div class="flex flex-wrap gap-2">${['Quirografario BIESS', 'Hipotecario BIESS', 'Banco o cooperativa', 'Otro préstamo'].map(t => `<button type="button" onclick="D.ingresos[${i}].rol.prestamos.push({nombre:'${t}',credito:newCredit()});renderEditor()" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ ${t}</button>`).join('')}</div><p class="text-xs text-slate-500">Si un préstamo lo pagas tú y no sale de tu rol, agrégalo en Gastos fijos.</p>
     ${f('otros', 'Otros descuentos del rol (opcional)', 'number', r.otros || '', money)}
     <div id="rol_${i}" class="bg-[var(--soft)] rounded-xl p-3 text-xs">${rolPreview(i)}</div>
     <button type="button" onclick="setRol(${i},false)" class="text-xs font-semibold text-[var(--p)] py-1 text-left">Prefiero escribir solo lo que me depositan</button></div>`;
@@ -1247,6 +1313,7 @@ function setRol(i, on) { const it = D.ingresos[i]; it.monto = ''; it.cambios = [
 function itemCard(sec, it, i) {
   if (it.rol) return rolCard(it, i);
   if (it.variable) return varCard(it, i);
+  if (it.credito) return loanCard(it, i);
   const at = (k, c) => `data-s="${sec}" data-i="${i}" data-k="${k}"${c != null ? ` data-c="${c}"` : ''}`, val = v => esc(v ?? '');
   const money = (k, l, v, c) => `<label class="lbl">${l}<input type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" value="${val(v)}" ${at(k, c)} class="field"></label>`;
   const mon = (k, l, v, c) => `<label class="lbl">${l}<input type="month" placeholder="2027-01" value="${val(v)}" ${at(k, c)} class="field"></label>`;
@@ -1271,7 +1338,7 @@ function section(sec) {
     ${D[sec].map((it, i) => itemCard(sec, it, i)).join('')}
     ${sec === 'cuentas' && D.cuentas.length ? `<label class="lbl">Al cerrar el mes, el sobrante va a<select data-k="sobranteA" class="field"><option value="-1">El mes siguiente</option>${D.cuentas.map((c, i) => `<option value="${i}" ${c.nombre && c.nombre === D.sobranteA ? 'selected' : ''}>${esc(c.nombre || 'Cuenta sin nombre')}</option>`).join('')}</select></label>` : ''}
     <div class="flex flex-wrap gap-2">${S.sug.map((s, n) => have.has(norm(s)) ? '' : `<button type="button" onclick="addItem('${sec}',${n})" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ ${s}</button>`).join('')}
-    <button type="button" onclick="addItem('${sec}',-1)" class="btn" style="padding:.5rem .75rem;font-size:.75rem;background:var(--soft);color:var(--p)">+ Otro ${S.add === 'cuenta' ? 'ahorro o bolsillo' : S.add}</button></div></div>`;
+    ${sec === 'gastosFijos' ? '<button type="button" onclick="addLoan()" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ Préstamo de banco o cooperativa</button>' : ''}<button type="button" onclick="addItem('${sec}',-1)" class="btn" style="padding:.5rem .75rem;font-size:.75rem;background:var(--soft);color:var(--p)">+ Otro ${S.add === 'cuenta' ? 'ahorro o bolsillo' : S.add}</button></div></div>`;
 }
 function draftSummary() {
   const c = checkBudget(tidy()); if (!validYm(D.inicio) || !c.budget) return '';
@@ -1290,8 +1357,9 @@ function renderEditor() {
     ${wiz ? '' : `<button onclick="askWipe()" class="btn red w-full">Borrar todo y empezar de cero</button>`}`;
 }
 $('view-settings').addEventListener('input', e => {
-  const el = e.target, { s, i, k, c, r, l } = el.dataset;
-  if (r) { const o = D.ingresos[+i].rol; (l != null ? o.prestamos[+l] : o)[r] = el.value; $('rol_' + i).innerHTML = rolPreview(+i); return void ($('edSum').innerHTML = draftSummary()); }
+  const el = e.target, { s, i, k, c, r, l, cr } = el.dataset;
+  if (cr) { loanOf(s, +i, l).credito[cr] = el.value; $(keyOf(s, i, l)).innerHTML = creditPreview(s, +i, l); if (l != null) $('rol_' + i).innerHTML = rolPreview(+i); return void ($('edSum').innerHTML = draftSummary()); }
+  if (r) { const o = D.ingresos[+i].rol; (l != null ? o.prestamos[+l] : o)[r] = el.value; if (l != null && $(keyOf(s, i, l))) $(keyOf(s, i, l)).innerHTML = creditPreview(s, +i, l); $('rol_' + i).innerHTML = rolPreview(+i); return void ($('edSum').innerHTML = draftSummary()); }
   if (!k) return;
   if (!s) { if (k === 'sobranteA') D.sobranteA = el.value === '-1' ? '' : D.cuentas[+el.value].nombre; else if (k === 'ingresosExtra') D.ingresosExtra = el.value.split(','); else D[k] = el.value; }
   else {
@@ -1442,6 +1510,7 @@ Reglas:
 - "tarjetas": tarjetas de crédito, con el día de corte y el día máximo de pago. Nunca incluyas el número de la tarjeta.
 - "metas": cada una usa una cuenta distinta. "deudas": solo las que ya vienen descontadas del sueldo o las paga otra persona; las demás van en "gastosFijos" con "hasta". Ambas listas pueden quedar vacías.
 - No repitas el mismo dinero en dos partes. Un aporte a una cuenta no va también en "gastosFijos".
+- Si un préstamo tiene monto, fecha y plazo, usa "credito" y la app calcula la cuota: { "nombre": "Préstamo del banco", "credito": { "monto": 1500, "fecha": "2026-11-20", "plazo": 24, "tasa": 15.6, "tipo": "fija", "primera": "2026-12" } }. Va en "prestamos" del "rol", en lugar de "cuota" y "hasta", si lo descuentan del sueldo; si lo pago yo, en "gastosFijos", en lugar de "monto". "tasa" es la nominal anual, "tipo" es "fija" o "baja" (cuota que baja cada mes) y "primera" es el mes de la primera cuota.
 - "cambios" y "hasta" son opcionales: úsalos si un monto cambia o termina en cierto mes.
 - "sobranteA": cuenta que recibe lo que sobra al cerrar el mes, o "" para pasarlo al mes siguiente.
 - Los nombres no se repiten y tienen máximo 40 letras.
