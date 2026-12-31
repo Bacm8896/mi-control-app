@@ -43,7 +43,7 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 .row{display:flex;justify-content:space-between;gap:.75rem;padding:.35rem 0;border-bottom:1px solid #f0eef6}
 .warn{background:#ffe9ee;border-radius:.875rem;padding:.75rem;font-size:.875rem;font-weight:500;color:#a81f40}
 .note{background:#fff2cc;border-radius:.875rem;padding:.75rem;font-size:.8125rem;color:#6b4100}
-.cuy{width:112px;flex-shrink:0}.coin{opacity:0}
+.cuy{width:112px;flex-shrink:0;overflow:visible}.coin{opacity:0}
 .in .coin{animation:in .9s ease-in}.out .coin{animation:out .9s ease-out}.in .body,.out .body{animation:hop .45s .55s}.out .body{animation-delay:0s}
 @keyframes in{0%{opacity:1;transform:translateY(-46px)}65%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(14px)}}
 @keyframes out{0%{opacity:0;transform:translateY(12px)}30%{opacity:1;transform:translateY(-8px)}100%{opacity:0;transform:translate(34px,-46px)}}
@@ -151,7 +151,7 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 
 <script>
 'use strict';
-const VERSION = '1.1.0', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
+const VERSION = '1.1.1', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -610,12 +610,12 @@ function renderStart() {
 function cuy(mood) {
   const eye = { bien: '<path d="M80 45q4-5 8 0" fill="none" stroke="#33203f" stroke-width="3" stroke-linecap="round"/>', ojo: '<circle cx="84" cy="44" r="3.6" fill="#33203f"/><circle cx="85.300" cy="42.700" r="1.200" fill="#fff"/><path d="M79 35l9 2" stroke="#33203f" stroke-width="2.500" stroke-linecap="round"/>', mal: '<circle cx="84" cy="45" r="3.600" fill="#33203f"/><path d="M79 38l9-4" stroke="#33203f" stroke-width="2.500" stroke-linecap="round"/><path d="M91 40q4 5 0 7t-3-2z" fill="#8fd3ff"/>', duerme: '<path d="M80 45h8" stroke="#33203f" stroke-width="3" stroke-linecap="round"/><text x="92" y="22" font-size="13" font-weight="700" fill="#ffc83d">z</text><text x="101" y="13" font-size="10" font-weight="700" fill="#ffc83d">z</text>' }[mood];
   const mouth = mood === 'mal' ? '<path d="M96 60q3-4 7-2"' : mood === 'ojo' ? '<path d="M96 59h6"' : '<path d="M95 57q4 5 8 1"';
-  return `<svg class="cuy" id="cuy" viewBox="0 0 116 88" aria-hidden="true"><g class="body"><ellipse cx="34" cy="80" rx="9" ry="5" fill="#e79aa0"/><ellipse cx="76" cy="80" rx="9" ry="5" fill="#e79aa0"/>
+  return `<svg class="cuy" viewBox="0 0 116 88" aria-hidden="true"><g class="body"><ellipse cx="34" cy="80" rx="9" ry="5" fill="#e79aa0"/><ellipse cx="76" cy="80" rx="9" ry="5" fill="#e79aa0"/>
     <path d="M10 60C8 34 28 20 52 20c10 0 16-3 26-1 18 3 31 18 32 34 1 8-5 13-13 15-8 9-22 12-42 12C28 80 11 78 10 60z" fill="#d98b43"/><path d="M40 20.700c-9 14-8 42 3 59 5 .3 14 .3 19 0-8-18-8-43 1-59.800-8 .200-15-.6-23 .8z" fill="#fff4e3"/><path d="M76 20c13-2 32 12 34 33 1 8-6 14-14 15-10-10-19-28-20-48z" fill="#8a4b2b" opacity=".32"/>
     <path d="M66 25c-4-10 5-15 10-9 3 4 1 9-3 11z" fill="#8a4b2b"/><path d="M69 23c-2-5 3-7 5-4" fill="none" stroke="#e79aa0" stroke-width="3" stroke-linecap="round"/><ellipse cx="106" cy="50" rx="3.600" ry="2.800" fill="#e0707c"/><circle cx="88" cy="55" r="4.500" fill="#f29c8f" opacity=".65"/>${eye}${mouth} fill="none" stroke="#33203f" stroke-width="2.200" stroke-linecap="round"/></g>
     <g class="coin"><circle cx="46" cy="14" r="8" fill="#ffc83d" stroke="#c98a00" stroke-width="2"/><path d="M46 10v8" stroke="#c98a00" stroke-width="2" stroke-linecap="round"/></g><rect class="body" x="37" y="20" width="18" height="4" rx="2" fill="#33203f"/></svg>`;
 }
-function cuyCoin(dir) { const c = $('cuy'); if (!c) return; c.classList.remove('in', 'out'); void c.getBoundingClientRect(); c.classList.add(dir); }
+function cuyCoin(dir) { const c = document.querySelector('#view-home .cuy'); if (!c) return; c.classList.remove('in', 'out'); void c.getBoundingClientRect(); c.classList.add(dir); }
 // Días seguidos anotando: cuenta el día en que se registró, o "Hoy no gasté"
 const localDay = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const loggedDays = () => new Set([...(state.days || []), ...state.txs.map(t => +t.id.split('_')[1]).filter(Boolean).map(localDay)]);
