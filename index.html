@@ -63,12 +63,14 @@ body{background:#f8fafc;color:#0f172a;padding-bottom:calc(150px + env(safe-area-
       <label id="fromBox" class="lbl hidden">¿De quién lo recibiste?<select id="fFrom" onchange="fromHint()" class="field"></select></label>
       <label class="lbl"><span id="amtLabel">Monto ($)</span><input id="fAmount" oninput="fromHint()" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" class="field"></label>
       <div class="flex flex-wrap gap-2" id="quick"></div>
-      <label id="catBox" class="lbl">Categoría<select id="fCat" onchange="defaultAccount()" class="field"></select></label>
+      <label id="catBox" class="lbl">Categoría<select id="fCat" onchange="catChanged()" class="field"></select></label>
       <label id="accBox" class="lbl"><span id="accLabel"></span><select id="fAcc" onchange="fromHint()" class="field"></select></label>
       <label id="toBox" class="lbl hidden">Entra a<select id="fTo" class="field"></select></label>
       <label id="feeBox" class="lbl hidden">Comisión del cajero (opcional)<input id="fFee" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" class="field"></label>
       <div id="payBox" class="space-y-2"><label class="lbl"><span id="payLabel"></span><select id="fPay" onchange="payChanged()" class="field"></select></label>
         <label id="cuotasBox" class="lbl hidden">¿En cuántas cuotas?<input id="fCuotas" type="number" inputmode="numeric" min="1" max="60" step="1" value="1" class="field"></label></div>
+      <div id="facBox" class="bg-slate-50 rounded-xl p-3 space-y-2"><label class="flex gap-2 items-center text-xs font-semibold"><input type="checkbox" id="fFac" onchange="facChanged()" class="w-5 h-5"> Tengo factura a mi nombre</label>
+        <label id="rubroBox" class="lbl hidden">¿De qué es la factura?<select id="fRubro" class="field"></select></label><p id="facHint" class="hidden text-xs text-slate-500">Con tu cédula o RUC. "Consumidor final" no sirve para reducir tu impuesto.</p></div>
       <label class="lbl">Fecha<input id="fDate" onchange="fromHint()" type="date" class="field"></label>
       <label class="lbl">Nota (opcional)<input id="fNote" type="text" maxlength="80" class="field"></label>
       <div id="noteSug" class="flex flex-wrap gap-2 hidden" aria-label="Notas sugeridas"></div>
@@ -128,7 +130,7 @@ const KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
-const FLOW = 'Flujo del mes', RECV = 'Dinero recibido', TAX = 'Impuestos por pagar';
+const FLOW = 'Flujo del mes', RECV = 'Dinero recibido', TAX = 'Impuestos por pagar', WORK = 'Gastos del trabajo', OWN_IESS = 'Mi IESS independiente';
 const MOVE = 'Transferencia', ADJ = 'Ajuste de saldo', SYS = [MOVE, ADJ];
 const SECTIONS = {
   ingresos: { title: 'Ingresos de cada mes', help: 'Lo que recibes cada mes. En "Sueldo", la app te pregunta por el IESS, fondos de reserva, décimos y préstamos, y calcula lo que te depositan. Si no tienes sueldo fijo, usa "Trabajo independiente".', add: 'ingreso', sug: ['Sueldo', 'Trabajo independiente', 'Aporte familiar', 'Dinero que ya tengo'] },
@@ -164,7 +166,7 @@ function times(cada, ym) {
 }
 const plural = (cada, n) => n === 1 || cada.endsWith('s') ? cada : cada + 's';
 
-let state = { budget: null, txs: [], closed: {}, paid: {}, goals: [], debts: [], cards: [], stmts: [], lastPay: '', pin: null, invs: [], hide: false, pending: 0 };
+let state = { budget: null, txs: [], closed: {}, paid: {}, goals: [], debts: [], cards: [], stmts: [], lastPay: '', tax: {}, pin: null, invs: [], hide: false, pending: 0 };
 let month = nowYm(), tab = 'start', editId = null, type = 'gasto', cache = new Map();
 function fmt(n) {
   if (state.hide) return '$••••';
@@ -182,7 +184,7 @@ function checkBudget(raw) {
   const b = { inicio: '', ingresos: [], gastosFijos: [], topes: [], cuentas: [], ingresosExtra: [], sobranteA: '' };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { errors: [{ sec: 'ingresos', msg: 'El presupuesto no tiene el formato esperado.' }] };
   if (validYm(raw.inicio)) b.inicio = raw.inicio; else err('ingresos', 'El mes de inicio debe tener la forma 2027-01.');
-  const used = new Set([norm(FLOW), 'flujo', norm(OTHER.gasto), norm(OTHER.ingreso), ...SYS.map(norm)]);
+  const used = new Set([norm(FLOW), 'flujo', norm(OTHER.gasto), norm(OTHER.ingreso), norm(WORK), ...SYS.map(norm)]);
   for (const sec of Object.keys(SECTIONS)) {
     const list = raw[sec] ?? [], T = SECTIONS[sec].title;
     if (!Array.isArray(list) || list.length > 40) { err(sec, `"${T}" debe ser una lista de hasta 40 elementos.`); continue; }
@@ -212,6 +214,7 @@ function checkBudget(raw) {
         o.diario = it.diario === true;
       }
       const day = it.diaPago; if ((sec === 'gastosFijos' || sec === 'topes') && day !== undefined && day !== null && day !== '') { if (Number.isInteger(+day) && +day >= 1 && +day <= 31) o.diaPago = +day; else err(sec, `"${nombre}": el día de pago debe ir de 1 a 31.`); }
+      if (sec === 'gastosFijos' && it.factura) { if (RUBROS[it.factura]) o.factura = it.factura; else err(sec, `"${nombre}": la factura debe ser ${Object.keys(RUBROS).join(', ')}.`); }
       if (sec === 'gastosFijos' && +(it.cadaMeses ?? 1) !== 1) {
         if ([2, 3, 6, 12].includes(+it.cadaMeses)) o.cadaMeses = +it.cadaMeses; else err(sec, `"${nombre}": debe pagarse cada 1, 2, 3, 6 o 12 meses.`);
         if (validYm(it.primerPago)) o.primerPago = it.primerPago; else err(sec, `"${nombre}": indica el mes del próximo pago (2027-03).`);
@@ -219,6 +222,8 @@ function checkBudget(raw) {
       if (it.desde) { if (validYm(it.desde)) o.desde = it.desde; else err(sec, `"${nombre}": el primer mes debe tener la forma 2027-02.`); }
       if (sec === 'ingresos' && it.variable === true) {
         o.variable = true; o.apartar = num(it.apartar === '' ? 0 : it.apartar ?? 0); if (o.apartar === null || o.apartar >= 100) { err(sec, `"${nombre}": lo que apartas debe ser un porcentaje, por ejemplo 15.`); o.apartar = 0; }
+        o.regimen = it.regimen === 'rimpe' ? 'rimpe' : 'general'; if (it.regimen && !['rimpe', 'general'].includes(it.regimen)) err(sec, `"${nombre}": el régimen debe ser "general" o "rimpe".`);
+        o.iva = it.iva === true || it.iva === 'si'; o.iess = num(it.iess === '' ? 0 : it.iess ?? 0); if (o.iess === null || (o.iess && o.iess < SBU)) { err(sec, `"${nombre}": el ingreso que declaras al IESS debe ser 0 o al menos ${SBU}.`); o.iess = 0; }
         if ([RECV, ...Object.values(OTHER), ...SYS].some(n => norm(n) === norm(nombre))) err(sec, `El nombre "${nombre}" está reservado.`);
       } else if (sec === 'ingresos' && it.rol) { o.rol = checkRol(it.rol, nombre, err); if (!o.monto) err(sec, `"${nombre}": escribe el sueldo de tu contrato.`); if (!o.desde && b.inicio) o.desde = b.inicio; }
       if (it.hasta) { if (validYm(it.hasta)) o.hasta = it.hasta; else err(sec, `"${nombre}": el último mes debe tener la forma 2027-12.`); }
@@ -240,7 +245,7 @@ function checkBudget(raw) {
   if (!b.ingresos.length) err('ingresos', 'Agrega al menos un ingreso.');
   return { budget: b, errors };
 }
-const catsOf = (b, t) => t === 'gasto' ? [...b.topes.map(x => x.nombre), ...b.cuentas.filter(c => c.tipo === 'bolsillo').map(c => c.nombre), OTHER.gasto] : [...b.ingresos.filter(i => i.variable).map(i => i.nombre), RECV, ...b.ingresosExtra, OTHER.ingreso];
+const catsOf = (b, t) => t === 'gasto' ? [...b.topes.map(x => x.nombre), ...b.cuentas.filter(c => c.tipo === 'bolsillo').map(c => c.nombre), ...(b.ingresos.some(i => i.variable) ? [WORK] : []), OTHER.gasto] : [...b.ingresos.filter(i => i.variable).map(i => i.nombre), RECV, ...b.ingresosExtra, OTHER.ingreso];
 const validCats = (b, t) => [...catsOf(b, t), ...SYS];
 function checkInvs(raw, b) {
   const errors = [], invs = [], names = new Set();
@@ -299,7 +304,7 @@ function checkTxs(raw, b, cards = state.cards) {
     if (!validDate(date)) return bad(`la fecha "${date.slice(0, 20)}" debe tener la forma 2027-01-31.`);
     if (ymNum(date) < ymNum(b.inicio)) return bad(`la fecha ${date} es anterior al inicio (${b.inicio}).`);
     let note = String(t.nota ?? '').trim(), acc = '', pay = '';
-    const ext = { ...(/^\w{1,40}$/.test(t.enlace ?? '') ? { link: t.enlace } : {}), ...(validYm(t.corte) ? { cut: t.corte } : {}) };
+    const ext = { ...(/^\w{1,40}$/.test(t.enlace ?? '') ? { link: t.enlace } : {}), ...(validYm(t.corte) ? { cut: t.corte } : {}), ...(ty === 'gasto' && (RUBROS[t.factura] || t.factura === 'trabajo') ? { fac: t.factura } : {}) };
     if (ty === 'retiro') return void txs.push({ id: newId(), type: ty, amount, cat: 'Retiro de cajero', acc: '', date, note: note.slice(0, 80), pay: '', ...ext });
     if (t.pago) { const w = norm(t.pago), k = Object.keys(PAYS).find(k => k === w || norm(PAYS[k]) === w), c = cards.find(c => norm(c.nombre) === w); if (!k && !c) return bad(`la forma de pago "${String(t.pago).slice(0, 40)}" no existe.`); pay = k || 'tc:' + c.nombre; }
     const wanted = String(t.categoria ?? '').trim(); let cat = validCats(b, ty).find(c => norm(c) === norm(wanted));
@@ -311,7 +316,7 @@ function checkTxs(raw, b, cards = state.cards) {
   });
   return { errors, txs, moved };
 }
-const outTx = t => ({ fecha: t.date, tipo: t.type, categoria: t.cat, monto: t.amount, cuenta: t.acc || 'Flujo', nota: t.note, ...(t.pay ? { pago: payName(t.pay) } : {}), ...(t.link ? { enlace: t.link } : {}), ...(t.cut ? { corte: t.cut } : {}) });
+const outTx = t => ({ fecha: t.date, tipo: t.type, categoria: t.cat, monto: t.amount, cuenta: t.acc || 'Flujo', nota: t.note, ...(t.pay ? { pago: payName(t.pay) } : {}), ...(t.link ? { enlace: t.link } : {}), ...(t.cut ? { corte: t.cut } : {}), ...(t.fac ? { factura: t.fac } : {}) });
 
 function load() {
   let raw = null;
@@ -320,7 +325,7 @@ function load() {
   try {
     const d = JSON.parse(raw), c = checkBudget(d.budget);
     if (c.errors.length) throw 0;
-    state = { budget: c.budget, txs: d.txs, closed: d.closed || {}, invs: d.invs || [], paid: d.paid || {}, goals: d.goals || [], debts: d.debts || [], cards: d.cards || [], stmts: d.stmts || [], lastPay: d.lastPay || '', pin: d.pin || null, hide: !!d.hide, pending: d.pending || 0 };
+    state = { budget: c.budget, txs: d.txs, closed: d.closed || {}, invs: d.invs || [], paid: d.paid || {}, goals: d.goals || [], debts: d.debts || [], cards: d.cards || [], stmts: d.stmts || [], lastPay: d.lastPay || '', tax: cleanTax(d.tax), pin: d.pin || null, hide: !!d.hide, pending: d.pending || 0 };
   } catch (e) { toast('No se pudieron leer los datos guardados. Restaura tu respaldo.'); }
 }
 function save() {
@@ -383,6 +388,72 @@ function rolRows(x) {
     `<div class="flex justify-between pt-2 text-sm font-bold"><span>Te depositan</span><span>${fmt(x.net)}</span></div>`;
 }
 
+// ---------- Impuesto a la renta (Ecuador, ejercicio 2027) ----------
+// Tabla: Resolución NAC-DGERCGC26-00000045. RIMPE: tablas de los art. 97.x de la LRTI. Cambia cada año.
+const TAX_YEAR = 2027, IR = [[0, 0, 0], [12452, 0, 5], [15860, 170, 10], [20592, 644, 12], [27234, 1441, 15], [35839, 2731, 20], [47507, 5065, 25], [63246, 9000, 30], [84334, 15326, 35], [112157, 25064, 37]];
+const POPULAR = [[2500, 0], [5000, 5], [10000, 15], [15000, 35], [20000, 60]], RIMPE = [[20000, 60, 1], [50000, 360, 1.25], [75000, 672.5, 1.5], [100000, 1047.5, 1.75], [200000, 2797.52, 2]];
+const RUBROS = { alimentacion: 'Alimentación', salud: 'Salud', vivienda: 'Vivienda', educacion: 'Educación, arte y cultura', vestimenta: 'Vestimenta', turismo: 'Turismo en Ecuador' };
+const IVA = 15, SELF_IESS = 17.6, CANASTA = 821.8 /* enero de 2026; la de 2027 sale en febrero */, CANASTAS = [7, 9, 11, 14, 17, 20];
+const bracket = (t, v) => { const r = [...t].reverse().find(q => v > q[0]) || t[0]; return r2(r[1] + Math.max(0, v - r[0]) * r[2] / 100); };
+const rimpeTax = v => v <= 20000 ? POPULAR.find(q => v <= q[0])[1] : bracket(RIMPE, v);
+const ownIess = (b, ym) => r2(b.ingresos.reduce((a, i) => a + (i.variable && i.iess && active(i, ym) ? r2(i.iess * SELF_IESS / 100) : 0), 0));
+const cleanTax = t => ({ cargas: Math.min(5, Math.max(0, Math.floor(+t?.cargas) || 0)), gastos: num(t?.gastos) || 0, retenido: num(t?.retenido) || 0, otros: num(t?.otros) || 0 });
+// Proyecta el año: lo cobrado más el mínimo esperado de los meses que faltan
+// Facturas a nombre del usuario: registradas en el año más los gastos fijos marcados
+function invoices(year) {
+  const out = {}, add = (k, v) => { if (RUBROS[k] && v) out[k] = r2((out[k] || 0) + v); };
+  for (const t of state.txs) if (t.type === 'gasto' && Math.floor(ymNum(t.date) / 12) === year) add(t.fac, t.amount);
+  for (const g of state.budget.gastosFijos) if (g.factura) for (let m = Math.max(year * 12, ymNum(state.budget.inicio)); m < year * 12 + 12; m++) add(g.factura, amountAt(g, m));
+  return out;
+}
+function guessRubro(cat) {
+  const old = [...state.txs].reverse().find(t => t.type === 'gasto' && t.cat === cat && RUBROS[t.fac]); if (old) return old.fac; const n = norm(cat);
+  return /salud|medic|farmac|seguro/.test(n) ? 'salud' : /servicio|arriendo|vivienda|\bluz\b|agua|internet|celular/.test(n) ? 'vivienda' : /estudi|educa|colegio|univers|maestr/.test(n) ? 'educacion' : /ropa|vesti/.test(n) ? 'vestimenta' : /viaj|turis/.test(n) ? 'turismo' : 'alimentacion';
+}
+function taxYear(year) {
+  const b = state.budget, t = cleanTax(state.tax), from = year * 12, now = nowYm(), inYear = x => Math.floor(ymNum(x.date) / 12) === year; let dep = 0, depGross = 0, gen = 0, rimpe = 0, iva = 0, iess = 0;
+  for (const i of b.ingresos) {
+    if (i.rol) for (let m = from; m < from + 12; m++) { const x = rolAt(i, m); if (x) { dep += x.bruto - x.iess; depGross += x.bruto; } }
+    if (!i.variable) continue; let got = 0;
+    for (let m = from; m < from + 12; m++) {
+      const v = sum(state.txs.filter(q => q.type === 'ingreso' && q.cat === i.nombre && ymNum(q.date) === m)); got += m < now || m < ymNum(b.inicio) ? v : Math.max(v, amountAt(i, m));
+      if (i.regimen !== 'rimpe' && m >= ymNum(b.inicio) && active(i, m)) iess += r2(i.iess * SELF_IESS / 100);
+    }
+    const net = i.iva ? got / (1 + IVA / 100) : got; if (i.iva) iva += got - net; if (i.regimen === 'rimpe') rimpe += net; else gen += net;
+  }
+  const hasGen = b.ingresos.some(i => i.variable && i.regimen !== 'rimpe'), kept = hasGen ? t.retenido : 0, gross = gen + kept, work = hasGen ? sum(state.txs.filter(q => q.type === 'gasto' && q.cat === WORK && q.fac === 'trabajo' && inYear(q))) : 0;
+  const self = Math.max(0, gross - work - iess), base = r2(dep + self + t.otros), spent = r2(t.gastos + Object.values(invoices(year)).reduce((a, v) => a + v, 0)), rebate = r2(.18 * Math.min(spent, CANASTA * CANASTAS[t.cargas])), due = v => Math.max(0, r2(bracket(IR, v) - rebate));
+  const total = due(base), alone = due(dep + t.otros), rt = r2(rimpe) > 0 ? rimpeTax(rimpe) : 0;
+  return { t, dep: r2(dep), gross: r2(gross), work: r2(work), iess: r2(iess), self: r2(self), base, before: bracket(IR, base), rebate, spent, cap: r2(CANASTA * CANASTAS[t.cargas]), total, alone, kept, rimpe: r2(rimpe), rt, iva: r2(iva), all: r2(depGross + gross + t.otros), pay: r2(Math.max(0, total - alone - kept) + rt), back: r2(Math.max(0, kept - (total - alone))), hasGen };
+}
+function taxHTML(year) {
+  const x = taxYear(year), vars = state.budget.ingresos.filter(i => i.variable), cobros = x.gross - x.kept + x.rimpe + x.iva, pocket = state.budget.cuentas.find(c => c.nombre === TAX), pct = cobros > 0 ? Math.ceil((x.pay + x.iva) / cobros * 100) : 0;
+  const big = x.total + x.rt > 0 ? `Pagarías cerca de ${fmt(x.total + x.rt)} por el año` : 'No pagarías impuesto a la renta';
+  return `<p class="text-sm font-bold ${x.total + x.rt > 0 ? 'text-amber-800' : GREEN} mb-2">${big}</p>
+    ${x.dep ? row('Sueldo del año, menos IESS', fmt(x.dep)) : ''}${x.hasGen ? row(`Trabajo independiente${x.iva ? ', sin IVA' : ''}`, fmt(x.gross)) + row('Gastos del trabajo', '−' + fmt(x.work)) + (x.iess ? row('Tu IESS independiente', '−' + fmt(x.iess)) : '') : ''}${x.t.otros ? row('Otros ingresos del año', fmt(x.t.otros)) : ''}
+    ${x.dep || x.hasGen || x.t.otros ? row('<b>Base del impuesto</b>', fmt(x.base)) + row('Impuesto según la tabla', fmt(x.before)) + (x.before ? row('Rebaja por gastos personales', '−' + fmt(Math.min(x.rebate, x.before))) : '') : ''}
+    ${x.rimpe ? row('Ventas RIMPE', fmt(x.rimpe)) + row(x.rimpe <= 20000 ? 'Cuota Negocio Popular' : 'Impuesto RIMPE Emprendedor', fmt(x.rt)) : ''}
+    ${x.alone && x.dep ? row('De eso, lo normal es que tu empleador te retenga', fmt(x.alone)) : ''}${x.kept ? row('Ya te retuvieron tus clientes', '−' + fmt(x.kept)) : ''}
+    ${vars.length ? `<div class="flex justify-between pt-2 text-sm font-bold"><span>Pagarías tú al declarar</span><span id="taxPay">${fmt(x.pay)}</span></div>` : ''}${x.back ? `<p class="pt-1 ${GREEN}">Tendrías ${fmt(x.back)} a favor por retenciones.</p>` : ''}
+    ${x.iva ? `<p class="pt-2 text-slate-600">Además cobrarías <b>${fmt(x.iva)}</b> de IVA. No es tuyo: se declara al SRI, restando el IVA de tus compras del negocio.</p>` : ''}
+    ${vars.length && pct ? `<p class="pt-2 text-slate-600">Aparta cerca del <b>${pct}%</b> de cada cobro.${pocket ? ` Hoy tienes ${fmt(walk(pocket, isoToday()).balance)} en "${TAX}".` : ''}</p>` : ''}
+    ${x.base > 0 && x.base <= IR[1][0] ? `<p class="pt-2 text-slate-600">Te faltan ${fmt(IR[1][0] - x.base)} para llegar a los ${fmt(IR[1][0])} desde los que se paga.</p>` : ''}
+    <p class="pt-2 text-slate-600">${x.all > IR[1][0] ? `Tus ingresos superarían ${fmt(IR[1][0])}, así que tendrías que declarar.` : vars.length ? 'Si tienes RUC, revisa en SRI en línea qué declaraciones te tocan, aunque el valor sea cero.' : 'Con estos ingresos no estarías obligado a declarar.'}</p>`;
+}
+function invoicesHTML(year) {
+  const v = invoices(year), x = taxYear(year), ks = Object.keys(v); if (!ks.length && !x.work) return `<p class="text-slate-500">Marca "Tengo factura a mi nombre" al registrar un gasto y se sumará aquí.</p>`;
+  return ks.sort((a, b) => v[b] - v[a]).map(k => row(RUBROS[k], fmt(v[k]))).join('') + (x.work ? row('Gastos del trabajo', fmt(x.work)) : '') + (ks.length ? `<p class="pt-1 text-slate-500">${x.before ? `Tope que puedes usar: ${fmt(x.cap)} al año.` : 'Este año no te hace falta: tu impuesto ya es cero.'}</p>` : '');
+}
+function setTax(k, v) { state.tax = cleanTax({ ...state.tax, [k]: v === '' ? 0 : v }); save(); $('taxOut').innerHTML = taxHTML(Math.floor(month / 12)); }
+function taxCard() {
+  if (!state.budget.ingresos.some(i => i.rol || i.variable)) return ''; const t = cleanTax(state.tax), y = Math.floor(month / 12), f = (k, l) => `<label class="lbl">${l}<input type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" value="${t[k] || ''}" oninput="setTax('${k}',this.value)" class="field"></label>`;
+  return `<div class="card p-4 space-y-3 text-xs"><h3 class="text-sm font-bold">Impuesto a la renta ${y}</h3><p class="text-slate-500">Estimación con lo registrado y lo que esperas cobrar el resto del año.${y !== TAX_YEAR ? ` Usa la tabla de ${TAX_YEAR}; la de ${y} puede ser distinta.` : ''}</p><div id="taxOut">${taxHTML(y)}</div>
+    <details><summary class="font-semibold text-[#0f766e] py-1">Facturas a tu nombre</summary><div class="pt-1">${invoicesHTML(y)}</div></details>
+    <details><summary class="font-semibold text-[#0f766e] py-1">Mejorar la estimación</summary><div class="space-y-3 pt-2"><label class="lbl">Cargas familiares<select onchange="setTax('cargas',this.value)" class="field">${[0, 1, 2, 3, 4, 5].map(n => `<option value="${n}" ${n === t.cargas ? 'selected' : ''}>${n === 5 ? '5 o más' : n || 'Ninguna'}</option>`).join('')}</select></label>
+    ${f('gastos', 'Otros gastos personales con factura que no registraste aquí')}${state.budget.ingresos.some(i => i.variable && i.regimen !== 'rimpe') ? f('retenido', 'Renta que ya te retuvieron tus clientes este año') : ''}${f('otros', 'Otros ingresos gravados que no están en la app')}</div></details>
+    <p class="text-slate-500">Es una guía, no una declaración. Los décimos y fondos de reserva no entran en el cálculo. Confirma el valor con el SRI o un contador.</p></div>`;
+}
+
 // ---------- Formas de pago, efectivo y tarjetas ----------
 const PAYS = { efectivo: 'Efectivo', transferencia: 'Transferencia', debito: 'Tarjeta de débito' }, CASH = 'Efectivo sin detallar';
 const payName = v => PAYS[v] || (v?.startsWith('tc:') ? v.slice(3) : '');
@@ -421,7 +492,7 @@ function compute(ym) {
   const out = flow.filter(t => t.type === 'gasto'), total = sec => b[sec].reduce((s, i) => s + amountAt(i, ym), 0);
   const open = ym >= nowYm() && !(ymStr(ym) in state.closed), gotFrom = i => sum(all.filter(t => t.type === 'ingreso' && t.cat === i.nombre && t.acc !== TAX));
   const expected = open ? r2(b.ingresos.reduce((a, i) => a + (i.variable ? Math.max(0, amountAt(i, ym) - gotFrom(i)) : 0), 0)) : 0;
-  const income = b.ingresos.reduce((a, i) => a + (i.variable ? 0 : amountAt(i, ym)), 0) + expected, extra = sum(flow.filter(t => t.type === 'ingreso')), fixed = total('gastosFijos'), saving = total('cuentas');
+  const income = b.ingresos.reduce((a, i) => a + (i.variable ? 0 : amountAt(i, ym)), 0) + expected, extra = sum(flow.filter(t => t.type === 'ingreso')), fixed = total('gastosFijos') + ownIess(b, ym), saving = total('cuentas');
   let reserved = 0, inCaps = 0, left = 0, leftDaily = 0;
   const caps = b.topes.map(t => {
     const n = times(t.cada, ym), cap = r2(amountAt(t, ym) * n), spent = r2(sum(out.filter(x => x.cat === t.nombre))), rest = Math.max(0, cap - spent);
@@ -558,13 +629,13 @@ function quickCard(w) {
   return `<div class="card p-4 space-y-3"><h2 class="text-sm font-bold">Repetir con un toque</h2><div class="flex flex-wrap gap-2">${quickList.map((t, i) => `<button onclick="quickAdd(${i})" class="btn gray truncate" style="padding:.6rem .75rem;font-size:.75rem;max-width:100%">${esc(t.note || t.cat)} · ${fmt(t.amount)}</button>`).join('')}</div></div>`;
 }
 function quickAdd(i) {
-  const q = quickList[i], t = { id: newId(), type: 'gasto', amount: q.amount, cat: q.cat, acc: q.acc, date: isoToday(), note: q.note, pay: q.pay || '' };
+  const q = quickList[i], t = { id: newId(), type: 'gasto', amount: q.amount, cat: q.cat, acc: q.acc, date: isoToday(), note: q.note, pay: q.pay || '', ...(q.fac ? { fac: q.fac } : {}) };
   state.txs.push(t); state.pending++; const ok = save(); render();
   if (ok) toast(`${t.note || t.cat}: registrado`, () => { state.txs = state.txs.filter(x => x.id !== t.id); save(); render(); });
 }
 function payments(ym) {
   const b = state.budget, paid = state.paid[ymStr(ym)] || [], x = compute(ym);
-  return [...b.gastosFijos.map(g => ({ nombre: g.nombre, monto: amountAt(g, ym), dia: g.diaPago, done: paid.includes(g.nombre) })),
+  return [...b.gastosFijos.map(g => ({ nombre: g.nombre, monto: amountAt(g, ym), dia: g.diaPago, done: paid.includes(g.nombre) })), { nombre: OWN_IESS, monto: ownIess(b, ym), dia: 15, done: paid.includes(OWN_IESS) },
     ...x.caps.filter(t => t.diaPago && t.cap).map(t => ({ nombre: t.nombre, monto: t.cap, dia: t.diaPago, tope: true, done: t.spent > 0 })),
     ...state.cards.flatMap(c => [ym - 1, ym].map(k => ({ k, s: statement(c, k) })).filter(q => ymNum(q.s.due) === ym && q.s.total > 0).map(q => ({ nombre: 'Tarjeta ' + c.nombre, monto: q.s.total, dia: +q.s.due.slice(8), card: c.nombre, cut: q.k, done: q.s.paid })))]
     .filter(p => p.monto > 0).map(p => ({ ...p, dia: p.dia && Math.min(p.dia, daysIn(ym)) })).sort((p, q) => (p.dia || 99) - (q.dia || 99));
@@ -579,7 +650,7 @@ function paymentsCard() {
         ${p.tope && !p.done ? `<button onclick="payTope(${i})" class="btn gray shrink-0" style="padding:.5rem .75rem;font-size:.75rem">Registrar</button>` : `<span class="font-semibold shrink-0">${fmt(p.tope ? compute(month).caps.find(t => t.nombre === p.nombre).spent : p.monto)}</span>`}</div>`; }).join('')}</div>`;
 }
 function setPaid(i, on) { const q = payList[i]; if (q.card) { setStatement(q.card, q.cut, { paid: on }); state.pending++; save(); return render(); } const k = ymStr(month), n = payList[i].nombre, a = (state.paid[k] || []).filter(x => x !== n); if (on) a.push(n); state.paid[k] = a; state.pending++; save(); render(); }
-function payTope(i) { const p = payList[i]; resetForm(); $('fCat').value = p.nombre; defaultAccount(); $('fAmount').value = ''; switchTab('add'); $('fAmount').focus(); }
+function payTope(i) { const p = payList[i]; resetForm(); $('fCat').value = p.nombre; defaultAccount(); setFac(''); $('fAmount').value = ''; switchTab('add'); $('fAmount').focus(); }
 function renderAccounts() {
   const b = state.budget, box = (l, v, c = '') => `<div class="bg-slate-50 rounded-xl p-3"><p class="text-xs text-slate-500">${l}</p><p class="font-bold ${c}">${v}</p></div>`;
   const dec = month - month % 12 + 11, iso = isoToday(), live = iso >= b.inicio + '-01', year = Math.floor(dec / 12);
@@ -777,6 +848,7 @@ function renderStats() {
     ${state.budget.ingresos.filter(i => i.variable).map(i => { const vs = ms.map(m => ({ m, v: sum(state.txs.filter(t => t.type === 'ingreso' && t.cat === i.nombre && t.acc !== TAX && ymNum(t.date) === m)) })), full = vs.filter(q => q.m < nowYm()), low = Math.min(...full.map(q => q.v)), avg = full.reduce((a, q) => a + q.v, 0) / full.length;
       return `<div class="card p-4 text-xs"><h3 class="text-sm font-bold mb-2">Cobros de ${esc(i.nombre)}</h3>${vs.map(q => row(ymName(q.m), fmt(q.v))).join('')}${full.length > 1 ? row('<b>Promedio de meses completos</b>', fmt(avg)) + row('<b>Tu mes más bajo</b>', fmt(low)) : ''}<p class="text-slate-500 pt-2">${full.length > 2 ? 'Planea con tu mes más bajo y ahorra lo que cobres de más para cubrir los meses malos.' : 'Con tres meses completos sabrás con qué mínimo puedes contar.'}</p></div>`; }).join('')}
     ${(() => { const g = new Map(); for (const t of spend.filter(t => ymNum(t.date) === month)) { const k = payName(t.pay) || 'Sin indicar'; g.set(k, (g.get(k) || 0) + t.amount); } return g.size ? `<div class="card p-4 text-xs"><h3 class="text-sm font-bold mb-2">Cómo pagaste en ${name}</h3>${[...g].sort((a, b) => b[1] - a[1]).map(([k, v]) => row(esc(k), fmt(v))).join('')}</div>` : ''; })()}
+    ${taxCard()}
     <div class="card p-4 space-y-3"><h3 class="text-sm font-bold">¿Pago mensual o anual?</h3><p class="text-xs text-slate-500">Para suscripciones, seguros o membresías. Escribe los precios finales, con impuestos.</p>
       <div class="grid grid-cols-2 gap-2"><label class="lbl">Precio al mes<input id="cmpM" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="comparePay()" class="field"></label><label class="lbl">Precio al año<input id="cmpY" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="comparePay()" class="field"></label></div><div id="cmpOut" class="text-xs"></div></div>`;
 }
@@ -829,7 +901,7 @@ function askAdjust(i) {
 function txRow(t, actions) {
   const inc = t.type === 'ingreso', out = t.type === 'gasto', fixed = SYS.includes(t.cat) || t.type === 'retiro', pay = payName(t.pay);
   return `<div class="flex justify-between gap-2 p-3 rounded-xl bg-slate-50"><div class="min-w-0"><p class="text-xs font-bold truncate">${t.type === 'retiro' ? '🏧 ' : ''}${esc(t.cat)}</p>
-    <p class="text-[11px] text-slate-500 truncate">${t.date.slice(8)}/${t.date.slice(5, 7)}/${t.date.slice(2, 4)}${pay ? ' · ' + esc(pay) : ''}${t.acc && t.acc !== t.cat ? ' · ' + esc(t.acc) : ''}${t.note ? ' · ' + esc(t.note) : ''}</p></div>
+    <p class="text-[11px] text-slate-500 truncate">${t.date.slice(8)}/${t.date.slice(5, 7)}/${t.date.slice(2, 4)}${pay ? ' · ' + esc(pay) : ''}${t.acc && t.acc !== t.cat ? ' · ' + esc(t.acc) : ''}${t.note ? ' · ' + esc(t.note) : ''}${t.fac ? ' · 🧾' : ''}</p></div>
     <div class="text-right shrink-0"><p class="text-xs font-bold ${inc ? GREEN : out ? RED : 'text-slate-600'}">${inc ? '+' : out ? '−' : ''}${fmt(t.amount)}</p>
     ${actions ? `${fixed ? '' : `<button onclick="editTx('${esc(t.id)}')" class="text-xs font-semibold text-blue-700 py-1.5 px-1">Editar</button>`} <button onclick="askDelete('${esc(t.id)}')" class="text-xs font-semibold text-rose-600 py-1.5 px-1">Borrar</button>` : ''}</div></div>`;
 }
@@ -900,7 +972,7 @@ function setType(v) {
   type = v; const mv = v === 'mover', atm = v === 'retiro', out = v === 'gasto';
   for (const [id, k, c] of [['tGasto', 'gasto', RED], ['tIngreso', 'ingreso', GREEN], ['tMover', 'mover', 'text-[#1e3a8a]'], ['tRetiro', 'retiro', 'text-[#1e3a8a]']]) $(id).className = 'py-2.5 text-sm font-bold rounded-lg ' + (k === v ? 'bg-white shadow-sm ' + c : 'text-slate-500');
   $('tMover').disabled = !state.budget.cuentas.length || !!editId; $('tRetiro').disabled = !!editId; for (const id of ['tMover', 'tRetiro']) $(id).style.opacity = $(id).disabled ? .4 : 1;
-  for (const [id, hide] of [['catBox', mv || atm], ['toBox', !mv], ['accBox', atm], ['feeBox', !atm], ['payBox', mv || atm], ['quick', mv]]) $(id).classList.toggle('hidden', hide);
+  for (const [id, hide] of [['catBox', mv || atm], ['toBox', !mv], ['accBox', atm], ['feeBox', !atm], ['payBox', mv || atm], ['quick', mv], ['facBox', !out]]) $(id).classList.toggle('hidden', hide);
   $('accLabel').textContent = v === 'ingreso' ? 'Entra a' : 'Sale de'; quickButtons(); $('fromBox').classList.add('hidden'); $('amtLabel').textContent = 'Monto ($)';
   if (v === 'ingreso') $('fFrom').innerHTML = '<option value="">Otra persona o un pago</option>' + state.budget.ingresos.map((i, n) => i.rol || i.variable || (i.hasta && ymNum(i.hasta) <= month) || i.nombre === 'Dinero que ya tengo' ? '' : `<option value="${n}">${esc(i.nombre)}</option>`).join('');
   $('fNote').placeholder = v === 'ingreso' ? 'Ej. Cliente o trabajo' : '';
@@ -913,7 +985,7 @@ function setType(v) {
   const p = $('fPay').value || state.lastPay, list = [['', 'Sin indicar'], ...Object.entries(PAYS).filter(([k]) => out || k !== 'debito'), ...state.cards.map(c => ['tc:' + c.nombre, 'Crédito: ' + c.nombre])];
   $('payLabel').textContent = out ? '¿Cómo pagaste?' : '¿Cómo lo recibiste?'; $('fPay').innerHTML = list.map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join('') + (out && !editId ? '<option value="+">+ Agregar tarjeta de crédito</option>' : '');
   $('fPay').value = out && list.some(x => x[0] === p) ? p : ''; payChanged();
-  $('fCat').innerHTML = catsOf(state.budget, v).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''); defaultAccount();
+  $('fCat').innerHTML = catsOf(state.budget, v).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''); defaultAccount(); if (out) { payChanged(); setFac(''); }
 }
 // Al recibir más o menos de alguien que ya está en los ingresos fijos, se registra solo la diferencia
 function givenBy() {
@@ -936,10 +1008,16 @@ function lessIncome(g) { // recibió menos: el monto cambia solo ese mes
   const c = g.i.cambios ||= [], next = changed(g.i, g.ym + 1), a = ymStr(g.ym), b = ymStr(g.ym + 1);
   g.i.cambios = [...c.filter(x => x.desde !== a && x.desde !== b), { desde: a, monto: Math.max(0, r2(changed(g.i, g.ym) + g.diff)) }, { desde: b, monto: next }].sort((p, q) => p.desde.localeCompare(q.desde));
 }
+function catChanged() { defaultAccount(); if (type === 'gasto') { payChanged(); setFac(''); } }
+function facChanged() {
+  const on = $('fFac').checked, work = $('fCat').value === WORK; $('facHint').classList.toggle('hidden', !on); $('rubroBox').classList.toggle('hidden', !on || work);
+}
+function setFac(v) { $('fFac').checked = !!v; $('fRubro').innerHTML = Object.entries(RUBROS).map(([k, l]) => `<option value="${k}">${l}</option>`).join(''); $('fRubro').value = RUBROS[v] ? v : guessRubro($('fCat').value); facChanged(); }
+const facValue = () => type !== 'gasto' || !$('fFac').checked ? '' : $('fCat').value === WORK ? 'trabajo' : $('fRubro').value;
 function payChanged() {
   if ($('fPay').value === '+') { $('fPay').value = ''; return openCard(-1); }
   const card = type === 'gasto' && $('fPay').value.startsWith('tc:'); $('cuotasBox').classList.toggle('hidden', !card || !!editId); if (!card) $('fCuotas').value = 1;
-  $('fHint').textContent = card ? 'Se cuenta como gasto ahora y se suma a lo que pagarás de la tarjeta. No registres el pago de la tarjeta otra vez. Con cuotas, escribe el total con intereses.' : type === 'gasto' && state.budget.gastosFijos.length ? 'Los gastos fijos ya están descontados; no los registres aquí.' : '';
+  $('fHint').textContent = $('fCat').value === WORK && type === 'gasto' && !card ? 'Baja la base de tu impuesto si es de tu actividad. Marca abajo si tienes la factura.' : card ? 'Se cuenta como gasto ahora y se suma a lo que pagarás de la tarjeta. No registres el pago de la tarjeta otra vez. Con cuotas, escribe el total con intereses.' : type === 'gasto' && state.budget.gastosFijos.length ? 'Los gastos fijos ya están descontados; no los registres aquí.' : '';
 }
 function quickButtons() {
   const st = 'class="btn gray" style="padding:.5rem .75rem"', atm = type === 'retiro';
@@ -957,7 +1035,7 @@ function resetForm() {
   $('formTitle').textContent = 'Nuevo registro'; $('fSubmit').textContent = 'Guardar'; $('fCancel').classList.add('hidden');
 }
 function openAdd(t) { resetForm(); setType(t); switchTab('add'); }
-function quickTope(i) { const t = state.budget.topes[i]; setType('gasto'); $('fCat').value = t.nombre; defaultAccount(); $('fAmount').value = amountAt(t, month) || ''; }
+function quickTope(i) { const t = state.budget.topes[i]; setType('gasto'); $('fCat').value = t.nombre; defaultAccount(); setFac(''); $('fAmount').value = amountAt(t, month) || ''; }
 $('txForm').addEventListener('submit', e => {
   e.preventDefault();
   const amount = r2(parseFloat($('fAmount').value)), acc = $('fAcc').value, date = $('fDate').value;
@@ -967,7 +1045,7 @@ $('txForm').addEventListener('submit', e => {
   if (!validDate(date) || ymNum(date) < ymNum(state.budget.inicio)) return toast(`La fecha debe ser desde ${ymName(ymNum(state.budget.inicio)).toLowerCase()}`);
   if (g && !g.diff) return toast('Ese monto ya está contado');
   const pay = $('fPay').value, typed = $('fNote').value.trim(), note = g && g.diff > 0 ? `Extra de ${g.i.nombre}${typed ? ': ' + typed : ''}`.slice(0, 80) : typed, old = state.txs.find(t => t.id === editId), n = Math.min(60, Math.max(1, Math.floor(+$('fCuotas').value) || 1));
-  const make = (a, c, id) => ({ id: id || newId(), type, amount: a, cat: $('fCat').value, acc: c, date, note, pay, ...(old?.link ? { link: old.link } : {}), ...(old?.cut && old.pay === pay && old.date === date ? { cut: old.cut } : {}) });
+  const make = (a, c, id) => ({ id: id || newId(), type, amount: a, cat: $('fCat').value, acc: c, date, note, pay, ...(facValue() ? { fac: facValue() } : {}), ...(old?.link ? { link: old.link } : {}), ...(old?.cut && old.pay === pay && old.date === date ? { cut: old.cut } : {}) });
   if (type === 'gasto') state.lastPay = pay;
   if (type === 'retiro') {
     const link = newId(), fee = r2(parseFloat($('fFee').value) || 0); state.txs.push({ id: newId(), type, amount, cat: 'Retiro de cajero', acc: '', date, note, pay: '', link });
@@ -990,7 +1068,7 @@ $('txForm').addEventListener('submit', e => {
 function editTx(id) {
   const t = state.txs.find(x => x.id === id); if (!t) return;
   resetForm(); editId = id; setType(t.type); $('fCat').value = t.cat; defaultAccount();
-  $('fAcc').value = t.acc; $('fAmount').value = t.amount; $('fDate').value = t.date; $('fNote').value = t.note; $('fPay').value = t.pay || ''; payChanged();
+  $('fAcc').value = t.acc; $('fAmount').value = t.amount; $('fDate').value = t.date; $('fNote').value = t.note; $('fPay').value = t.pay || ''; payChanged(); if (t.type === 'gasto') setFac(t.fac);
   $('formTitle').textContent = 'Editar movimiento'; $('fSubmit').textContent = 'Actualizar'; $('fCancel').classList.remove('hidden'); switchTab('add');
 }
 function askDelete(id) { modal('Borrar movimiento', state.txs.find(t => t.id === id)?.link ? `Se borrarán los ${state.txs.filter(t => t.link === state.txs.find(q => q.id === id).link).length} registros de esta operación: transferencia, cuotas, comisión o impuestos apartados. No se puede deshacer.` : 'No se puede deshacer.', () => { const k = state.txs.find(t => t.id === id)?.link; state.txs = state.txs.filter(t => t.id !== id && !(k && t.link === k)); state.pending++; save(); render(); }, 'Borrar'); }
@@ -1028,11 +1106,15 @@ function rolCard(it, i) {
 }
 function varCard(it, i) {
   const f = (k, l, t, v, x = '') => `<label class="lbl">${l}<input type="${t}" value="${esc(v ?? '')}" ${x} data-s="ingresos" data-i="${i}" data-k="${k}" class="field"></label>`, n = 'inputmode="decimal" min="0" step="0.01" placeholder="0.00"';
+  const sel = (k, l, o, v) => `<label class="lbl">${l}<select data-s="ingresos" data-i="${i}" data-k="${k}" class="field">${o.map(([a, t]) => `<option value="${a}" ${a === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   return `<div class="border border-slate-200 rounded-xl p-3 space-y-3"><div class="flex gap-2 items-end"><div class="flex-1 min-w-0">${f('nombre', 'Nombre', 'text', it.nombre, 'maxlength="40"')}</div><button type="button" onclick="delItem('ingresos',${i})" class="btn red" aria-label="Quitar trabajo">✕</button></div>
     ${f('monto', '¿Cuánto cobras en un mes malo? ($)', 'number', it.monto, n)}<p class="text-xs text-slate-500">Con ese mínimo se planea tu mes hasta que registres pagos reales. Déjalo en 0 para contar solo lo que ya cobraste.</p>
-    ${f('apartar', '¿Qué porcentaje apartas para IVA e impuestos? (opcional)', 'number', it.apartar || '', 'inputmode="decimal" min="0" max="99" step="0.01" placeholder="0"')}<p class="text-xs text-slate-500">De cada pago, esa parte va a un bolsillo aparte y no se suma a tu dinero libre. La app no calcula impuestos: confirma el porcentaje con tu contador o el SRI.</p>
+    ${f('apartar', '¿Qué porcentaje apartas para IVA e impuestos? (opcional)', 'number', it.apartar || '', 'inputmode="decimal" min="0" max="99" step="0.01" placeholder="0"')}<p class="text-xs text-slate-500">De cada pago, esa parte va a un bolsillo aparte y no se suma a tu dinero libre. En Análisis la app te sugiere cuánto apartar.</p>
     <div class="grid grid-cols-2 gap-2">${f('desde', 'Primer mes (opcional)', 'month', it.desde, 'placeholder="2027-01"')}${f('hasta', 'Último mes (opcional)', 'month', it.hasta, 'placeholder="2027-12"')}</div>
-    <p class="text-xs text-slate-500">Si pagas tu propio IESS, agrégalo en el siguiente paso, en gastos fijos.</p></div>`;
+    ${sel('regimen', '¿Cómo tributas?', [['general', 'Profesional (general)'], ['rimpe', 'Negocio (RIMPE)']], it.regimen || 'general')}<p class="text-xs text-slate-500">Tu régimen está en tu RUC, en SRI en línea. Quien ejerce una profesión con título no puede estar en RIMPE.</p>
+    ${sel('iva', '¿Tus cobros incluyen IVA?', [['no', 'No'], ['si', `Sí, el ${IVA}%`]], it.iva === true || it.iva === 'si' ? 'si' : 'no')}
+    ${f('iess', '¿Pagas tu propio IESS? Ingreso que declaras (opcional)', 'number', it.iess || '', n)}<p class="text-xs text-slate-500">La app descuenta el ${SELF_IESS}% cada mes. Lo mínimo es ${SBU}, que da ${fmt(SBU * SELF_IESS / 100)}. Déjalo vacío si no te afilias.</p>
+    <p class="text-xs text-slate-500">Tus gastos fijos, como arriendo o internet, van en el siguiente paso.</p></div>`;
 }
 function rolPreview(i) {
   const it = D.ingresos[i], c = checkBudget({ inicio: D.inicio, ingresos: [{ ...it, monto: it.monto || 0, desde: it.desde || D.inicio }] });
@@ -1055,7 +1137,7 @@ function itemCard(sec, it, i) {
       ${money('monto', 'Aporto cada mes', it.monto)}${money('aporteExterno', 'Aporta otra persona', it.aporteExterno)}${money('tasa', 'Interés anual (%)', it.tasa)}<label class="lbl">Día en que aportas<input type="number" inputmode="numeric" min="1" max="31" step="1" value="${val(it.dia)}" ${at('dia')} class="field"></label></div>`
     : sec === 'topes' ? `<div class="grid grid-cols-2 gap-2">${money('monto', 'Monto', it.monto)}<label class="lbl">Cada<select ${at('cada')} class="field">${['mes', ...DAYS].map(d => `<option ${it.cada === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label></div>
       <label class="flex gap-2 items-center text-xs"><input type="checkbox" ${it.diario ? 'checked' : ''} ${at('diario')} class="w-5 h-5"> Es un gasto de todos los días (cuenta en "Te queda hoy")</label>`
-    : sec === 'gastosFijos' ? `<div class="grid grid-cols-2 gap-2">${money('monto', 'Monto', it.monto)}<label class="lbl">Se paga cada<select ${at('cadaMeses')} class="field">${[[1, 'mes'], [2, '2 meses'], [3, '3 meses'], [6, '6 meses'], [12, 'año']].map(([v, l]) => `<option value="${v}" ${+(it.cadaMeses || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${+it.cadaMeses > 1 ? mon('primerPago', 'Próximo pago', it.primerPago) : ''}${payDay}</div>`
+    : sec === 'gastosFijos' ? `<div class="grid grid-cols-2 gap-2">${money('monto', 'Monto', it.monto)}<label class="lbl">Se paga cada<select ${at('cadaMeses')} class="field">${[[1, 'mes'], [2, '2 meses'], [3, '3 meses'], [6, '6 meses'], [12, 'año']].map(([v, l]) => `<option value="${v}" ${+(it.cadaMeses || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${+it.cadaMeses > 1 ? mon('primerPago', 'Próximo pago', it.primerPago) : ''}${payDay}</div><label class="lbl">¿Tienes factura a tu nombre?<select ${at('factura')} class="field"><option value="">No</option>${Object.entries(RUBROS).map(([k, l]) => `<option value="${k}" ${it.factura === k ? 'selected' : ''}>Sí, de ${l.toLowerCase()}</option>`).join('')}</select></label>`
     : money('monto', 'Monto mensual', it.monto)}${sec === 'topes' && it.cada === 'mes' && !it.diario ? payDay : ''}
     ${open ? `<div class="space-y-2">${(it.cambios || []).map((c, j) => `<div class="flex gap-2 items-end"><div class="flex-1 min-w-0">${mon('desde', 'Desde', c.desde, j)}</div><div class="flex-1 min-w-0">${money('cmonto', 'Nuevo monto', c.monto, j)}</div><button type="button" onclick="delChange('${sec}',${i},${j})" class="btn gray" aria-label="Quitar cambio">✕</button></div>`).join('')}
       <button type="button" onclick="addChange('${sec}',${i})" class="text-xs font-semibold text-[#0f766e] py-1">+ El monto cambia desde un mes</button><div class="grid grid-cols-2 gap-2">${mon('desde', 'Primer mes (opcional)', it.desde)}${mon('hasta', 'Último mes (opcional)', it.hasta)}</div></div>`
@@ -1072,7 +1154,7 @@ function section(sec) {
 }
 function draftSummary() {
   const c = checkBudget(tidy()); if (!validYm(D.inicio) || !c.budget) return '';
-  const m = ymNum(D.inicio), t = s => c.budget[s].reduce((a, i) => a + amountAt(i, m) * (s === 'topes' ? times(i.cada, m) : 1), 0), v = t('ingresos') - t('gastosFijos') - t('topes') - t('cuentas');
+  const m = ymNum(D.inicio), t = s => c.budget[s].reduce((a, i) => a + amountAt(i, m) * (s === 'topes' ? times(i.cada, m) : 1), 0), v = t('ingresos') - t('gastosFijos') - ownIess(c.budget, m) - t('topes') - t('cuentas');
   return `<div class="card p-4 flex justify-between font-bold text-sm"><span>Te quedaría libre en ${ymName(m).toLowerCase()}</span><span id="draftFree" class="${v < 0 ? RED : GREEN}">${fmt(v)}</span></div>`;
 }
 function renderEditor() {
@@ -1149,7 +1231,7 @@ function saveBudget() {
   if (lost) modal('Categorías eliminadas', `${lost} movimiento(s) pasarán a "Otro gasto" u "Otro ingreso". Su categoría quedará en la nota.`, apply, 'Continuar'); else apply();
 }
 function remap(x, b) { return x.type === 'retiro' || validCats(b, x.type).includes(x.cat) ? x : { ...x, cat: OTHER[x.type], note: (x.cat + (x.note ? ': ' + x.note : '')).slice(0, 80) }; }
-function askWipe() { modal('Borrar todo', 'Se eliminarán tu presupuesto y todos tus movimientos de este navegador. Descarga antes un respaldo: no se puede deshacer.', () => { state = { budget: null, txs: [], closed: {}, paid: {}, goals: [], debts: [], cards: [], stmts: [], lastPay: '', pin: null, invs: [], hide: false, pending: 0 }; D = null; save(); render(); switchTab('start'); }, 'Borrar todo'); }
+function askWipe() { modal('Borrar todo', 'Se eliminarán tu presupuesto y todos tus movimientos de este navegador. Descarga antes un respaldo: no se puede deshacer.', () => { state = { budget: null, txs: [], closed: {}, paid: {}, goals: [], debts: [], cards: [], stmts: [], lastPay: '', tax: {}, pin: null, invs: [], hide: false, pending: 0 }; D = null; save(); render(); switchTab('start'); }, 'Borrar todo'); }
 
 // ---------- PIN ----------
 let fails = 0, blockedUntil = 0, hiddenAt = 0;
@@ -1183,6 +1265,7 @@ const PROMPT_TX = b => `Cada movimiento tiene esta forma:
 - "pago" es opcional: "Efectivo", "Transferencia", "Tarjeta de débito" o el nombre exacto de una tarjeta de crédito${b?.cuentas && state.cards.length ? ` (${state.cards.map(c => c.nombre).join(', ')})` : ''}. No incluyas los pagos de la tarjeta: ya se cuentan sus consumos.
 - "monto": número positivo, con punto decimal y sin símbolo de dólar.
 - "cuenta": "Flujo" para el dinero del mes, o el nombre exacto de una cuenta si salió de ella o entró a ella.
+- "factura" es opcional, solo si el gasto tiene factura a mi nombre: ${Object.keys(RUBROS).map(k => `"${k}"`).join(', ')} o "trabajo" para gastos de mi actividad.
 - No incluyas gastos fijos ni ingresos de cada mes: la app ya los cuenta.`;
 function promptBudget() {
   return `Ayúdame a pasar mi presupuesto a un archivo JSON para la app "Mi Control". Vivo en Ecuador y uso dólares.
@@ -1222,7 +1305,7 @@ Reglas:
 - Fechas de mes como "2027-01". Montos como números, con punto decimal y sin símbolo.
 - "ingresos": lo que llega todos los meses. Para el sueldo usa "rol": "monto" es el sueldo del contrato sin descuentos y la app calcula el IESS, fondos de reserva y préstamos. No pongas esos descuentos en "gastosFijos" ni en "deudas". Si solo sé cuánto me depositan, pon ese valor en "monto" y omite "rol".
 - En "rol" pregúntame: "sector" (privado o publico), "cobro" ("siguiente" si el sueldo de fin de mes paga el mes siguiente, o "mismo"), "ingreso" (fecha en que entré a trabajar), "diaPago" (día en que me pagan; 31 si es el último del mes), "fondos" (mensual, o acumulado si se quedan en el IESS), "decimo3" y "decimo4" (acumulado o mensual), "region" (sierra o costa) y "prestamos" que me descuentan. "cuotaFinal" solo si la cuota baja cada mes. En el sueldo, "desde" es el primer mes en que lo cobro.
-- Si trabajo por mi cuenta y no tengo sueldo fijo, usa { "nombre": "Trabajo independiente", "variable": true, "monto": 300, "apartar": 15 }: "monto" es lo mínimo que cobro en un mes malo (0 si prefiero contar solo lo cobrado) y "apartar" es el porcentaje para IVA e impuestos (0 si no aparto). Pregúntame ambos; no calcules mis impuestos. Los pagos ya recibidos van en "movimientos", con ese nombre como "categoria".
+- Si trabajo por mi cuenta y no tengo sueldo fijo, usa { "nombre": "Trabajo independiente", "variable": true, "monto": 300, "apartar": 15, "regimen": "general", "iva": false, "iess": 500 }: "monto" es lo mínimo que cobro en un mes malo (0 si prefiero contar solo lo cobrado) y "apartar" es el porcentaje para IVA e impuestos (0 si no aparto). "regimen" es "general" para servicios profesionales o "rimpe" para negocios; "iva" es true si mis cobros incluyen IVA; "iess" es el ingreso que declaro si pago mi propio IESS (0 si no; mínimo 500). Pregúntame todo eso; no calcules mis impuestos y no repitas ese IESS en "gastosFijos". Los pagos ya recibidos van en "movimientos", con ese nombre como "categoria".
 - Si cobro a fin de mes para el siguiente, pregúntame cuánto tengo para el primer mes y ponlo como "Dinero que ya tengo", con "hasta" en ese mes.
 - "desde" es opcional en cualquier elemento que empiece después del inicio.
 - "gastosFijos": pagos del mismo monto cada mes. Se descuentan solos.
@@ -1231,6 +1314,7 @@ Reglas:
 - En "cuentas", "tasa" es el interés anual en porcentaje (0 si no paga) y "dia" es el día del mes en que aporto (1 si no lo sé).
 - "inversiones": plazos fijos. "cuenta" es de donde sale el dinero, o "" si no está en las cuentas. Si no tengo ninguno, deja la lista vacía.
 - "diaPago" es opcional: el día del mes en que vence un gasto fijo o un tope como los servicios.
+- "factura" es opcional en "gastosFijos", con los mismos valores que en los movimientos.
 - Si un gasto fijo no es mensual, pon "cadaMeses" (2, 3, 6 o 12) y "primerPago" con el mes del próximo pago.
 - "tarjetas": tarjetas de crédito, con el día de corte y el día máximo de pago. Nunca incluyas el número de la tarjeta.
 - "metas": cada una usa una cuenta distinta. "deudas": solo las que ya vienen descontadas del sueldo o las paga otra persona; las demás van en "gastosFijos" con "hasta". Ambas listas pueden quedar vacías.
@@ -1320,7 +1404,7 @@ function readText(text) {
   const key = t => JSON.stringify([t.date, t.type, t.amount, t.cat, t.acc, norm(t.note)]), have = new Map();
   if (!full) for (const t of state.txs) have.set(key(t), (have.get(key(t)) || 0) + 1);
   const dup = new Set(c.txs.filter(t => { const n = have.get(key(t)) || 0; if (n) have.set(key(t), n - 1); return n > 0; }));
-  incoming = { full, budget, newBudget: !!d.presupuesto, txs: c.txs, dup, closed, invs: newInvs, goals: gl.goals, debts: db.debts, paid, cards: cd.cards, stmts: full && Array.isArray(d.estados) ? d.estados.filter(x => cd.cards.some(c => c.nombre === x?.card) && validYm(x.cut)).map(x => ({ card: x.card, cut: x.cut, total: x.total == null ? null : num(x.total), min: x.min == null ? null : num(x.min), due: validDate(String(x.due)) ? x.due : '', paid: x.paid === true })) : null }; renderPreview(c.moved);
+  incoming = { full, budget, newBudget: !!d.presupuesto, txs: c.txs, dup, closed, invs: newInvs, goals: gl.goals, debts: db.debts, paid, cards: cd.cards, stmts: full && Array.isArray(d.estados) ? d.estados.filter(x => cd.cards.some(c => c.nombre === x?.card) && validYm(x.cut)).map(x => ({ card: x.card, cut: x.cut, total: x.total == null ? null : num(x.total), min: x.min == null ? null : num(x.min), due: validDate(String(x.due)) ? x.due : '', paid: x.paid === true })) : null, tax: full ? cleanTax(d.impuestos) : null }; renderPreview(c.moved);
 }
 function showImportErrors(list, help) {
   incoming = null; const show = list.slice(0, 8), text = help || 'La app rechazó el archivo. Corrígelo y entrégame el JSON completo:\n- ' + list.slice(0, 40).join('\n- ');
@@ -1332,7 +1416,7 @@ function renderPreview(moved) {
   const p = incoming, b = p.budget, m = ymNum(b.inicio), n = p.txs.length - p.dup.size;
   const when = i => (i.rol ? ' <span class="text-slate-400">· lo que te depositan</span>' : '') + (i.variable ? ` <span class="text-slate-400">· mínimo esperado${i.apartar ? `, aparta ${i.apartar}%` : ''}</span>` : '') + (i.desde && !i.rol ? ` <span class="text-slate-400">· desde ${i.desde}</span>` : '') + (i.cambios?.length ? ` <span class="text-slate-400">· cambia ${i.cambios.length === 1 ? 'en ' + i.cambios[0].desde : i.cambios.length + ' veces'}</span>` : '') + (i.cadaMeses > 1 ? ` <span class="text-slate-400">· cada ${i.cadaMeses} meses desde ${i.primerPago}</span>` : '') + (i.hasta ? ` <span class="text-slate-400">· hasta ${i.hasta}</span>` : '');
   const val = (s, i) => amountAt(i, m) * (s === 'topes' ? times(i.cada, m) : 1), total = s => b[s].reduce((a, i) => a + val(s, i), 0);
-  const free = total('ingresos') - total('gastosFijos') - total('topes') - total('cuentas');
+  const free = total('ingresos') - total('gastosFijos') - ownIess(b, m) - total('topes') - total('cuentas');
   $('view-preview').innerHTML = `<h2 class="text-lg font-bold px-1">Revisa antes de guardar</h2>
     ${p.newBudget ? `<div class="card p-4 text-xs space-y-3"><p class="text-sm font-bold">Presupuesto desde ${ymName(m).toLowerCase()}</p>${STEPS.filter(s => b[s].length).map(s => `<div><p class="font-bold text-slate-500 mb-1">${SECTIONS[s].title}</p>${b[s].map(i => row(esc(i.nombre) + (i.cada && i.cada !== 'mes' ? ` <span class="text-slate-400">· ${times(i.cada, m)} ${plural(i.cada, times(i.cada, m))}</span>` : '') + when(i) + (s === 'cuentas' ? `<br><span class="text-slate-400">Tiene ${fmt(i.saldoInicial)}${i.tasa ? ` · gana ${i.tasa}% anual` : ''}${i.aporteExterno ? ` · otra persona pone ${fmt(i.aporteExterno)}` : ''}</span>` : ''), fmt(val(s, i)))).join('')}</div>`).join('')}
       <div class="flex justify-between text-sm font-bold pt-1"><span>Libre en ${MONTHS[m % 12].toLowerCase()}</span><span id="pvFree" class="${free < 0 ? RED : GREEN}">${fmt(free)}</span></div></div>` : ''}
@@ -1351,7 +1435,7 @@ function applyImport() {
   const add = skip ? p.txs.filter(t => !p.dup.has(t)) : p.txs;
   if (p.full) { state.txs = p.txs; state.closed = p.closed; state.invs = p.invs; state.paid = p.paid; state.pending = 0; }
   else { state.txs = [...(p.newBudget ? state.txs.map(t => remap(t, p.budget)) : state.txs), ...add]; state.invs.push(...p.invs); state.pending += add.length + p.invs.length + (p.newBudget ? 1 : 0); }
-  state.goals = p.goals; state.debts = p.debts; state.cards = p.cards; if (p.stmts) state.stmts = p.stmts; state.budget = p.budget; incoming = null; if (first || p.full) month = Math.max(nowYm(), ymNum(state.budget.inicio));
+  state.goals = p.goals; state.debts = p.debts; state.cards = p.cards; if (p.stmts) state.stmts = p.stmts; if (p.tax) state.tax = p.tax; state.budget = p.budget; incoming = null; if (first || p.full) month = Math.max(nowYm(), ymNum(state.budget.inicio));
   const ok = save(); render(); resetForm(); switchTab('home'); if (ok) toast('Datos cargados');
 }
 
@@ -1360,11 +1444,11 @@ function download(text, name, mime) {
   const u = URL.createObjectURL(new Blob([text], { type: mime })), a = document.createElement('a');
   a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000);
 }
-const backup = () => ({ app: 'mi-control', version: 3, respaldo: true, presupuesto: state.budget, cierres: Object.entries(state.closed).map(([mes, destino]) => ({ mes, destino })), inversiones: state.invs, metas: state.goals, deudas: state.debts, tarjetas: state.cards, estados: state.stmts, pagos: Object.entries(state.paid).map(([mes, pagados]) => ({ mes, pagados })), movimientos: state.txs.map(outTx) });
+const backup = () => ({ app: 'mi-control', version: 3, respaldo: true, presupuesto: state.budget, cierres: Object.entries(state.closed).map(([mes, destino]) => ({ mes, destino })), inversiones: state.invs, metas: state.goals, deudas: state.debts, tarjetas: state.cards, estados: state.stmts, impuestos: cleanTax(state.tax), pagos: Object.entries(state.paid).map(([mes, pagados]) => ({ mes, pagados })), movimientos: state.txs.map(outTx) });
 function exportJSON() { download(JSON.stringify(backup(), null, 2), `mi_control_respaldo_${isoToday()}.json`, 'application/json'); state.pending = 0; save(); render(); }
 function exportCSV() {
   const q = s => { s = String(s); if (/^[=+\-@]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
-  download('\ufeffFecha,Tipo,Categoría,Cuenta,Forma de pago,Monto,Nota\r\n' + sorted(state.txs).map(t => [q(t.date), q(t.type), q(t.cat), q(t.acc || FLOW), q(payName(t.pay)), t.amount, q(t.note)].join(',')).join('\r\n'), 'mi_control_movimientos.csv', 'text/csv;charset=utf-8');
+  download('\ufeffFecha,Tipo,Categoría,Cuenta,Forma de pago,Factura,Monto,Nota\r\n' + sorted(state.txs).map(t => [q(t.date), q(t.type), q(t.cat), q(t.acc || FLOW), q(payName(t.pay)), q(RUBROS[t.fac] || (t.fac ? 'Trabajo' : '')), t.amount, q(t.note)].join(',')).join('\r\n'), 'mi_control_movimientos.csv', 'text/csv;charset=utf-8');
 }
 
 // ---------- Arranque ----------
