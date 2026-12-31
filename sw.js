@@ -8,7 +8,9 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== location.origin || !url.href.startsWith(self.registration.scope)) return;
   const key = e.request.mode === 'navigate' ? './' : e.request;
   e.respondWith((async () => {
-    const cache = await caches.open(CACHE), stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000);
+    const cache = await caches.open(CACHE);
+    if (/pdf\..*mjs$/.test(url.pathname)) { const hit = await cache.match(key); if (hit) return hit; } // el lector de PDF es grande y no cambia
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), e.request.mode === 'navigate' ? 4000 : 60000);
     try { const r = await fetch(e.request.url, { signal: stop.signal, cache: 'no-cache' }); if (r.ok) await cache.put(key, r.clone()); return r; }
     catch (err) { return (await cache.match(key)) || Response.error(); }
     finally { clearTimeout(timer); }
