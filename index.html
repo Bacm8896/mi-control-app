@@ -152,7 +152,7 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 
 <script>
 'use strict';
-const VERSION = '1.0.1', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
+const VERSION = '1.0.2', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -381,7 +381,7 @@ addEventListener('storage', e => { if (e.key === KEY && e.newValue && adopt(e.ne
 
 // ---------- Rol de pagos (Ecuador) ----------
 const IESS_RATE = { publico: 11.45, privado: 9.45 }, RESERVE = 8.33, SBU = 500;
-// Los décimos pagan aporte al IESS por lo ganado desde enero de 2027. Si la Corte Constitucional anula la norma, poner aquí el último mes en que rigió (año * 12 + mes - 1)
+// Los décimos pagan aporte al IESS por lo ganado desde enero de 2027. Si la regla cambia, poner aquí el último mes en que se aplicó (año * 12 + mes - 1)
 const DECIMO_LAW = { from: 2027 * 12, to: null };
 const taxedDecimo = (r, m) => r.iessDecimo !== 'no' && m >= DECIMO_LAW.from && (DECIMO_LAW.to === null || m <= DECIMO_LAW.to);
 // Comisión anotada del mes o, si falta, el mínimo esperado
@@ -1216,7 +1216,7 @@ function rolCard(it, i) {
     <label class="lbl">Primer mes en que cobras este sueldo<input type="month" placeholder="2027-01" value="${esc(it.desde || D.inicio)}" data-s="ingresos" data-i="${i}" data-k="desde" class="field"></label>
     ${f('diaPago', '¿Qué día del mes te pagan?', 'number', r.diaPago, 'inputmode="numeric" min="1" max="31" step="1" placeholder="Ej. 30"')}<p class="text-xs text-slate-500">Si te pagan el último día del mes, escribe 31.</p>
     ${ROL_Q.filter(q => q[0] !== 'region' || r.decimo4 === 'acumulado').map(([k, l, o]) => `<label class="lbl">${l}<select ${at(k)} class="field">${o.map(([v, t]) => `<option value="${v}" ${r[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>${k === 'cobro' && r.cobro === 'siguiente' ? '<p class="text-xs text-slate-500">Para el primer mes, agrega también "Dinero que ya tengo" con lo que te queda para gastar.</p>' : ''}${k === 'fondos' ? f('ingreso', '¿Cuándo entraste a trabajar ahí?', 'date', r.ingreso) + '<p class="text-xs text-slate-500">Los fondos de reserva empiezan al cumplir un año. Déjalo vacío si ya lo cumpliste.</p>' : ''}`).join('')}
-    <label class="lbl">¿Te descuentan IESS de los décimos?<select ${at('iessDecimo')} class="field"><option value="ley" ${r.iessDecimo !== 'no' ? 'selected' : ''}>Sí, según la ley vigente</option><option value="no" ${r.iessDecimo === 'no' ? 'selected' : ''}>No, en mi rol no aparece</option></select></label><p class="text-xs text-slate-500">La norma rige desde enero de 2027 y está demandada. Si cambia, se actualizará la app.</p>
+    <label class="lbl">¿Te descuentan IESS de los décimos?<select ${at('iessDecimo')} class="field"><option value="ley" ${r.iessDecimo !== 'no' ? 'selected' : ''}>Sí, según la ley vigente</option><option value="no" ${r.iessDecimo === 'no' ? 'selected' : ''}>No, en mi rol no aparece</option></select></label><p class="text-xs text-slate-500">Se aplica a lo ganado desde enero de 2027.</p>
     ${r.sector === 'privado' ? `<label class="lbl">¿Ganas comisiones u horas extra?<select ${at('comisiona')} class="field"><option value="no" ${r.comisiona !== 'si' ? 'selected' : ''}>No</option><option value="si" ${r.comisiona === 'si' ? 'selected' : ''}>Sí, varían cada mes</option></select></label>${r.comisiona === 'si' ? f('comision', '¿Cuánto ganas de comisión en un mes malo? ($)', 'number', r.comision || '', money) + '<p class="text-xs text-slate-500">Cada mes anotas la real. Cuenta para el IESS, los fondos de reserva y el décimo tercero.</p>' : ''}` : ''}
     <p class="lbl pt-1">Préstamos que te descuentan del sueldo</p>
     ${r.prestamos.map((l, n) => `<div class="bg-slate-50 rounded-xl p-3 space-y-2"><div class="flex gap-2 items-end"><div class="flex-1 min-w-0">${f('nombre', 'Préstamo', 'text', l.nombre, 'maxlength="40"', n)}</div><button type="button" onclick="D.ingresos[${i}].rol.prestamos.splice(${n},1);renderEditor()" class="btn red" aria-label="Quitar préstamo">✕</button></div><div class="grid grid-cols-2 gap-2">${f('cuota', 'Cuota mensual', 'number', l.cuota, money, n)}${f('cuotaFinal', 'Última cuota, si baja', 'number', l.cuotaFinal, money, n)}</div>${f('hasta', 'Mes de la última cuota', 'month', l.hasta, 'placeholder="2027-09"', n)}</div>`).join('')}
