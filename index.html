@@ -152,7 +152,7 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 
 <script>
 'use strict';
-const VERSION = '1.1.1', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
+const VERSION = '1.2.0', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -160,7 +160,7 @@ const FLOW = 'Flujo del mes', RECV = 'Dinero recibido', TAX = 'Impuestos por pag
 const MOVE = 'Transferencia', ADJ = 'Ajuste de saldo', SYS = [MOVE, ADJ];
 const SECTIONS = {
   ingresos: { title: 'Ingresos de cada mes', help: 'Lo que recibes cada mes. En "Sueldo", la app te pregunta por el IESS, fondos de reserva, décimos y préstamos, y calcula lo que te depositan. Si no tienes sueldo fijo, usa "Trabajo independiente".', add: 'ingreso', sug: ['Sueldo', 'Trabajo independiente', 'Aporte familiar', 'Dinero que ya tengo'] },
-  gastosFijos: { title: 'Gastos fijos', help: 'Pagos del mismo monto cada mes. Se descuentan solos: no los registres otra vez.', add: 'gasto fijo', sug: ['Arriendo', 'Préstamo', 'Internet', 'Estudios', 'IESS voluntario'] },
+  gastosFijos: { title: 'Gastos fijos', help: 'Pagos del mismo monto cada mes. Se descuentan solos: no los registres otra vez.', add: 'gasto fijo', sug: ['Arriendo', 'Internet', 'Estudios', 'IESS voluntario'] },
   topes: { title: 'Topes de gasto', help: 'Gastos que varían. Reservas un máximo y registras lo que gastas de verdad.', add: 'tope', sug: ['Alimentación del hogar', 'Servicios básicos', 'Transporte y comida personal', 'Salidas'] },
   cuentas: { title: 'Ahorros y bolsillos', help: 'Ahorro: dinero que no quieres tocar. Bolsillo: dinero apartado para gastar en algo.', add: 'cuenta', sug: ['Ahorro personal', 'Fondo de emergencia', 'Viajes'] }
 };
@@ -248,6 +248,7 @@ function checkBudget(raw) {
         if ([2, 3, 6, 12].includes(+it.cadaMeses)) o.cadaMeses = +it.cadaMeses; else err(sec, `"${nombre}": debe pagarse cada 1, 2, 3, 6 o 12 meses.`);
         if (validYm(it.primerPago)) o.primerPago = it.primerPago; else err(sec, `"${nombre}": indica el mes del próximo pago (2027-03).`);
       }
+      if (it._card && !it.hasta) err(sec, `"${nombre}": escribe cuántas cuotas te faltan, de 1 a 120.`); if (it._card && !o.monto) err(sec, `"${nombre}": escribe la cuota de cada mes.`);
       if (it.desde) { if (validYm(it.desde)) o.desde = it.desde; else err(sec, `"${nombre}": el primer mes debe tener la forma 2027-02.`); }
       if (sec === 'ingresos' && it.variable === true) {
         o.variable = true; o.apartar = num(it.apartar === '' ? 0 : it.apartar ?? 0); if (o.apartar === null || o.apartar >= 100) { err(sec, `"${nombre}": lo que apartas debe ser un porcentaje, por ejemplo 15.`); o.apartar = 0; }
@@ -813,18 +814,18 @@ function cardsHTML() {
 }
 function payCard(i, cut, on) { setStatement(state.cards[i].nombre, cut, { paid: on }); state.pending++; save(); render(); }
 function delCard(i) { const n = state.cards[i].nombre; if (state.txs.some(t => t.pay === 'tc:' + n)) return toast('Esta tarjeta tiene consumos registrados'); modal('Borrar tarjeta', 'Se borrarán también sus estados de cuenta.', () => { state.cards.splice(i, 1); state.stmts = state.stmts.filter(s => s.card !== n); state.pending++; save(); resetForm(); render(); }, 'Borrar'); }
-let cardEdit = -1;
+let cardEdit = -1, cardBack = 'accounts';
 function openCard(i) {
-  cardEdit = i; const c = state.cards[i] || {}, f = (id, l, t, v, x) => `<label class="lbl">${l}<input id="${id}" type="${t}" value="${esc(v ?? '')}" ${x} class="field"></label>`, d = 'inputmode="numeric" min="1" max="31" step="1"';
+  cardEdit = i; cardBack = tab === 'settings' ? 'settings' : 'accounts'; const c = state.cards[i] || {}, f = (id, l, t, v, x) => `<label class="lbl">${l}<input id="${id}" type="${t}" value="${esc(v ?? '')}" ${x} class="field"></label>`, d = 'inputmode="numeric" min="1" max="31" step="1"';
   $('view-card').innerHTML = `<div class="card p-5 space-y-4"><h2 class="font-bold">${i < 0 ? 'Nueva tarjeta de crédito' : 'Editar tarjeta'}</h2><div id="cdErr"></div>${f('cdName', 'Nombre', 'text', c.nombre, 'maxlength="40" placeholder="Ej. Visa Pichincha"')}<div class="grid grid-cols-2 gap-2">${f('cdCut', 'Día de corte', 'number', c.corte, d)}${f('cdPay', 'Día máximo de pago', 'number', c.pago, d)}</div>
-    <p class="text-xs text-slate-500">Los dos días están en tu estado de cuenta. No escribas el número de la tarjeta.</p><div class="flex gap-2"><button onclick="switchTab('accounts')" class="btn gray">Cancelar</button><button onclick="saveCard()" class="btn teal flex-1">Guardar</button></div></div>`; switchTab('card');
+    <p class="text-xs text-slate-500">Los dos días están en tu estado de cuenta. No escribas el número de la tarjeta.</p><div class="flex gap-2"><button onclick="switchTab(cardBack)" class="btn gray">Cancelar</button><button onclick="saveCard()" class="btn teal flex-1">Guardar</button></div></div>`; switchTab('card');
 }
 function saveCard() {
   const it = { nombre: $('cdName').value, corte: $('cdCut').value, pago: $('cdPay').value }, list = [...state.cards], old = state.cards[cardEdit]?.nombre;
   if (/\d{6,}/.test(it.nombre.replace(/[ -]/g, ''))) return void ($('cdErr').innerHTML = '<div class="warn">No escribas el número de la tarjeta; usa solo un nombre.</div>');
   if (cardEdit < 0) list.push(it); else list[cardEdit] = it; const c = checkCards(list); if (c.errors.length) return void ($('cdErr').innerHTML = `<div class="warn">${c.errors.map(esc).join('<br>')}</div>`);
   const now = c.cards[cardEdit < 0 ? c.cards.length - 1 : cardEdit].nombre; if (old && old !== now) { for (const t of state.txs) if (t.pay === 'tc:' + old) t.pay = 'tc:' + now; for (const x of state.stmts) if (x.card === old) x.card = now; if (state.lastPay === 'tc:' + old) state.lastPay = 'tc:' + now; }
-  state.cards = c.cards; state.pending++; const ok = save(); resetForm(); render(); switchTab('accounts'); if (ok) toast('Tarjeta guardada');
+  state.cards = c.cards; state.pending++; const ok = save(); if (state.budget) { resetForm(); render(); } if (cardBack === 'settings') renderEditor(); switchTab(cardBack); if (ok) toast('Tarjeta guardada');
 }
 
 // ---------- Estado de cuenta en PDF (se lee en el dispositivo; no se envía a ningún lado) ----------
@@ -1244,6 +1245,7 @@ function creditFields(s, i, l) {
   const f = (k, t, type, x) => `<label class="lbl">${t}<input type="${type}" value="${esc(c[k] ?? '')}" ${x} ${at(k)} class="field"></label>`, q = isQuiro(it.nombre);
   const rate = f('tasa', 'Interés anual (%)', 'number', `inputmode="decimal" min="0" max="50" step="0.01" placeholder="${q ? 'Automático' : 'Ej. 15.60'}"`) + `<p class="text-xs text-slate-500">${q ? 'Vacío usa la tasa actual del BIESS para tu plazo. Si tu préstamo tiene otra, escríbela.' : 'Está en tu contrato o tabla de pagos. Usa la tasa nominal.'}</p>`;
   return `<div class="grid grid-cols-2 gap-2">${f('monto', 'Monto ($)', 'number', 'inputmode="decimal" min="0" step="0.01" placeholder="1500"')}${f('plazo', 'Plazo en meses', 'number', 'inputmode="numeric" min="1" max="360" step="1" placeholder="24"')}</div>
+    <div class="flex flex-wrap gap-2" aria-label="Plazo en años">${(/hipotec/i.test(it.nombre) ? [5, 10, 15, 20, 25] : [1, 2, 3, 4, 5]).map(y => `<button type="button" onclick="setYears('${s}',${i},${l ?? null},${y})" class="btn gray" style="padding:.5rem .7rem;font-size:.75rem">${y} año${y > 1 ? 's' : ''}</button>`).join('')}</div>
     ${f('fecha', '¿Qué día te lo dieron?', 'date', '')}
     <label class="lbl">¿Cómo es la cuota?<select ${at('tipo')} class="field"><option value="fija" ${c.tipo !== 'baja' ? 'selected' : ''}>Fija (francesa)</option><option value="baja" ${c.tipo === 'baja' ? 'selected' : ''}>Baja cada mes (alemana)</option></select></label>
     ${q ? '' : rate}<details ${(q && c.tasa !== '') || c.primera ? 'open' : ''}><summary class="text-xs font-semibold text-[var(--p)] py-1">${q ? 'Cambiar interés o primera cuota' : 'Cambiar primera cuota'}</summary><div class="space-y-2 pt-2">${q ? rate : ''}
@@ -1251,6 +1253,7 @@ function creditFields(s, i, l) {
     <div id="${keyOf(s, i, l)}" class="bg-[var(--soft)] rounded-xl p-3 text-xs">${creditPreview(s, i, l)}</div>
     <button type="button" onclick="toggleCredit('${s}',${i},${l ?? null})" class="text-xs font-semibold text-[var(--p)] py-1 text-left">Ya sé la cuota, prefiero escribirla</button>`;
 }
+function setYears(s, i, l, y) { const el = document.querySelector(`[data-s="${s}"][data-i="${i}"]${l == null ? '' : `[data-l="${l}"]`}[data-cr=plazo]`); el.value = y * 12; el.dispatchEvent(new Event('input', { bubbles: true })); }
 function creditPreview(s, i, l) {
   const it = loanOf(s, i, l), miss = [], c = checkCredit(it.credito, it.nombre || 'Préstamo', m => miss.push(m));
   if (!c) return `<p class="text-slate-600">${it.credito.monto && it.credito.plazo && it.credito.fecha ? esc(miss[0].replace(/^".*?": /, '').replace(/^./, x => x.toUpperCase())) : 'Llena el monto, el plazo y la fecha para ver tu cuota.'}</p>`;
@@ -1268,7 +1271,19 @@ function toggleCredit(s, i, l) {
   }
   renderEditor();
 }
-function addLoan() { let n = 1, name; do name = 'Préstamo del banco' + (n > 1 ? ' ' + n : ''); while (n++ && D.gastosFijos.some(g => norm(g.nombre) === norm(name))); D.gastosFijos.push({ ...blank('gastosFijos', name), credito: newCredit() }); renderEditor(); }
+const freeName = base => { let n = 1, name; do name = base + (n > 1 ? ' ' + n : ''); while (n++ && D.gastosFijos.some(g => norm(g.nombre) === norm(name))); return name; };
+function addCardDebt() { D.gastosFijos.push({ ...blank('gastosFijos', freeName('Cuotas de tarjeta')), _card: 1, faltan: '' }); renderEditor(); }
+const cardFrom = () => Math.max(nowYm(), validYm(D.inicio) ? ymNum(D.inicio) : 0);
+const cardEnd = it => { const n = Number(it.faltan); return Number.isInteger(n) && n >= 1 && n <= 120 ? ymStr(cardFrom() + n - 1) : ''; };
+const cardNote = it => { const h = cardEnd(it), v = num(it.monto); return h && v ? row('Última cuota', ymName(ymNum(h))) + row('Te falta pagar', fmt(v * it.faltan)) : '<p class="text-slate-600">Escribe la cuota y cuántas te faltan.</p>'; };
+function cardDebtCard(it, i) {
+  const f = (k, t, type, x) => `<label class="lbl">${t}<input type="${type}" value="${esc(it[k] ?? '')}" ${x} data-s="gastosFijos" data-i="${i}" data-k="${k}" class="field"></label>`;
+  return `<div class="border border-slate-200 rounded-xl p-3 space-y-3"><div class="flex gap-2 items-end"><div class="flex-1 min-w-0">${f('nombre', 'Nombre', 'text', 'maxlength="40"')}</div><button type="button" onclick="delItem('gastosFijos',${i})" class="btn red" aria-label="Quitar tarjeta">✕</button></div>
+    <div class="grid grid-cols-2 gap-2">${f('monto', 'Cuota al mes ($)', 'number', 'inputmode="decimal" min="0" step="0.01" placeholder="0.00"')}${f('faltan', 'Cuotas que faltan', 'number', 'inputmode="numeric" min="1" max="120" step="1" placeholder="18"')}</div>
+    <p class="text-xs text-slate-500">Es para compras hechas antes de usar la app. Si pagas todo este mes, pon 1 cuota. Lo que compres desde ahora regístralo como gasto pagado con la tarjeta.</p>${f('diaPago', 'Día de pago (opcional)', 'number', 'inputmode="numeric" min="1" max="31" step="1"')}
+    <div id="cd_${i}" class="bg-[var(--soft)] rounded-xl p-3 text-xs">${cardNote(it)}</div></div>`;
+}
+function addLoan() { D.gastosFijos.push({ ...blank('gastosFijos', freeName('Préstamo del banco')), credito: newCredit() }); renderEditor(); }
 function loanCard(it, i) {
   return `<div class="border border-slate-200 rounded-xl p-3 space-y-3"><div class="flex gap-2 items-end"><label class="lbl flex-1 min-w-0">Nombre<input type="text" maxlength="40" value="${esc(it.nombre)}" data-s="gastosFijos" data-i="${i}" data-k="nombre" class="field"></label><button type="button" onclick="delItem('gastosFijos',${i})" class="btn red" aria-label="Quitar préstamo">✕</button></div>
     ${creditFields('gastosFijos', i)}<label class="lbl">Día de pago (opcional)<input type="number" inputmode="numeric" min="1" max="31" step="1" value="${esc(it.diaPago ?? '')}" data-s="gastosFijos" data-i="${i}" data-k="diaPago" class="field"></label></div>`;
@@ -1314,6 +1329,7 @@ function itemCard(sec, it, i) {
   if (it.rol) return rolCard(it, i);
   if (it.variable) return varCard(it, i);
   if (it.credito) return loanCard(it, i);
+  if (it._card) return cardDebtCard(it, i);
   const at = (k, c) => `data-s="${sec}" data-i="${i}" data-k="${k}"${c != null ? ` data-c="${c}"` : ''}`, val = v => esc(v ?? '');
   const money = (k, l, v, c) => `<label class="lbl">${l}<input type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" value="${val(v)}" ${at(k, c)} class="field"></label>`;
   const mon = (k, l, v, c) => `<label class="lbl">${l}<input type="month" placeholder="2027-01" value="${val(v)}" ${at(k, c)} class="field"></label>`;
@@ -1331,6 +1347,11 @@ function itemCard(sec, it, i) {
       <button type="button" onclick="addChange('${sec}',${i})" class="text-xs font-semibold text-[var(--p)] py-1">+ El monto cambia desde un mes</button><div class="grid grid-cols-2 gap-2">${mon('desde', 'Primer mes (opcional)', it.desde)}${mon('hasta', 'Último mes (opcional)', it.hasta)}</div></div>`
     : `<button type="button" onclick="D['${sec}'][${i}]._open=1;renderEditor()" class="text-xs font-semibold text-[var(--p)]">Empieza, cambia o termina en algún mes</button>`}${sec === 'ingresos' && /sueldo|salario/i.test(it.nombre) ? `<button type="button" onclick="setRol(${i},true)" class="block text-xs font-semibold text-[var(--p)] py-1">Calcular desde mi sueldo del contrato</button>` : ''}</div>`;
 }
+function cardsBox() {
+  return `<div class="card p-4 space-y-3"><h2 class="font-bold">Tarjetas de crédito</h2><p class="text-xs text-slate-500">Agrega tus tarjetas para pagar con ellas al registrar un gasto. La app te avisa cuánto y hasta cuándo pagar.</p>
+    ${state.cards.map((c, i) => `<div class="flex items-center justify-between gap-2 bg-slate-50 rounded-xl p-3 text-xs"><span class="font-semibold min-w-0">💳 ${esc(c.nombre)}</span><span class="text-slate-500">Corte ${c.corte} · pago ${c.pago}</span></div>`).join('')}
+    <button type="button" onclick="openCard(-1)" class="btn soft w-full">Agregar tarjeta de crédito</button></div>`;
+}
 function section(sec) {
   const S = SECTIONS[sec], have = new Set(D[sec].map(i => norm(i.nombre)));
   return `<div class="card p-4 space-y-3"><h2 class="font-bold">${S.title}</h2><p class="text-xs text-slate-500">${S.help}</p>
@@ -1338,7 +1359,7 @@ function section(sec) {
     ${D[sec].map((it, i) => itemCard(sec, it, i)).join('')}
     ${sec === 'cuentas' && D.cuentas.length ? `<label class="lbl">Al cerrar el mes, el sobrante va a<select data-k="sobranteA" class="field"><option value="-1">El mes siguiente</option>${D.cuentas.map((c, i) => `<option value="${i}" ${c.nombre && c.nombre === D.sobranteA ? 'selected' : ''}>${esc(c.nombre || 'Cuenta sin nombre')}</option>`).join('')}</select></label>` : ''}
     <div class="flex flex-wrap gap-2">${S.sug.map((s, n) => have.has(norm(s)) ? '' : `<button type="button" onclick="addItem('${sec}',${n})" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ ${s}</button>`).join('')}
-    ${sec === 'gastosFijos' ? '<button type="button" onclick="addLoan()" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ Préstamo de banco o cooperativa</button>' : ''}<button type="button" onclick="addItem('${sec}',-1)" class="btn" style="padding:.5rem .75rem;font-size:.75rem;background:var(--soft);color:var(--p)">+ Otro ${S.add === 'cuenta' ? 'ahorro o bolsillo' : S.add}</button></div></div>`;
+    ${sec === 'gastosFijos' ? '<button type="button" onclick="addLoan()" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ Préstamo de banco o cooperativa</button><button type="button" onclick="addCardDebt()" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ Cuotas de tarjeta de crédito</button>' : ''}<button type="button" onclick="addItem('${sec}',-1)" class="btn" style="padding:.5rem .75rem;font-size:.75rem;background:var(--soft);color:var(--p)">+ Otro ${S.add === 'cuenta' ? 'ahorro o bolsillo' : S.add}</button></div></div>${sec === 'gastosFijos' ? cardsBox() : ''}`;
 }
 function draftSummary() {
   const c = checkBudget(tidy()); if (!validYm(D.inicio) || !c.budget) return '';
@@ -1367,6 +1388,7 @@ $('view-settings').addEventListener('input', e => {
     if (c != null) it.cambios[+c][k === 'cmonto' ? 'monto' : k] = v;
     else { if (s === 'cuentas' && k === 'nombre' && it.nombre && D.sobranteA === it.nombre) D.sobranteA = v; it[k] = v; }
   }
+  if (s === 'gastosFijos' && D.gastosFijos[+i]._card) $('cd_' + i).innerHTML = cardNote(D.gastosFijos[+i]);
   if (s === 'ingresos' && D.ingresos[+i].rol) $('rol_' + i).innerHTML = rolPreview(+i);
   $('edSum').innerHTML = draftSummary();
 });
@@ -1393,7 +1415,7 @@ function rateFields(i) {
   return { tasa: old.tasa, dia, cambiosTasa: [...old.cambiosTasa.filter(c => c.desde < today), { desde: today, tasa: v }] };
 }
 function tidy() { // quita filas vacías y convierte campos vacíos en cero
-  const t = clone(D), z = v => v === '' || v == null ? 0 : v;
+  const t = clone(D), z = v => v === '' || v == null ? 0 : v; for (const g of t.gastosFijos) if (g._card) g.hasta = cardEnd(g);
   for (const s of STEPS) t[s] = t[s].filter(i => i.nombre.trim() || +i.monto || +i.saldoInicial).map(i => ({ ...i, monto: z(i.monto), saldoInicial: z(i.saldoInicial), aporteExterno: z(i.aporteExterno), ...(s === 'cuentas' ? rateFields(i) : {}), cambios: (i.cambios || []).filter(c => c.desde || c.monto !== '') }));
   return t;
 }
