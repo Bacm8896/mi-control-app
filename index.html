@@ -60,7 +60,8 @@ body{background:#f8fafc;color:#0f172a;padding-bottom:calc(150px + env(safe-area-
         <button type="button" id="tMover" onclick="setType('mover')">Mover</button>
         <button type="button" id="tRetiro" onclick="setType('retiro')">Cajero</button>
       </div>
-      <label class="lbl">Monto ($)<input id="fAmount" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" class="field"></label>
+      <label id="fromBox" class="lbl hidden">¿De quién lo recibiste?<select id="fFrom" onchange="fromHint()" class="field"></select></label>
+      <label class="lbl"><span id="amtLabel">Monto ($)</span><input id="fAmount" oninput="fromHint()" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" class="field"></label>
       <div class="flex flex-wrap gap-2" id="quick"></div>
       <label id="catBox" class="lbl">Categoría<select id="fCat" onchange="defaultAccount()" class="field"></select></label>
       <label id="accBox" class="lbl"><span id="accLabel"></span><select id="fAcc" class="field"></select></label>
@@ -68,7 +69,7 @@ body{background:#f8fafc;color:#0f172a;padding-bottom:calc(150px + env(safe-area-
       <label id="feeBox" class="lbl hidden">Comisión del cajero (opcional)<input id="fFee" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" class="field"></label>
       <div id="payBox" class="space-y-2"><label class="lbl"><span id="payLabel"></span><select id="fPay" onchange="payChanged()" class="field"></select></label>
         <label id="cuotasBox" class="lbl hidden">¿En cuántas cuotas?<input id="fCuotas" type="number" inputmode="numeric" min="1" max="60" step="1" value="1" class="field"></label></div>
-      <label class="lbl">Fecha<input id="fDate" type="date" class="field"></label>
+      <label class="lbl">Fecha<input id="fDate" onchange="fromHint()" type="date" class="field"></label>
       <label class="lbl">Nota (opcional)<input id="fNote" type="text" maxlength="80" class="field"></label>
       <div id="noteSug" class="flex flex-wrap gap-2 hidden" aria-label="Notas sugeridas"></div>
       <p id="fHint" class="text-xs text-slate-500"></p>
@@ -127,7 +128,7 @@ const KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
-const FLOW = 'Flujo del mes';
+const FLOW = 'Flujo del mes', RECV = 'Dinero recibido';
 const MOVE = 'Transferencia', ADJ = 'Ajuste de saldo', SYS = [MOVE, ADJ];
 const SECTIONS = {
   ingresos: { title: 'Ingresos de cada mes', help: 'Lo que recibes cada mes. En "Sueldo", la app te pregunta por el IESS, fondos de reserva, décimos y préstamos, y calcula lo que te depositan.', add: 'ingreso', sug: ['Sueldo', 'Aporte familiar', 'Dinero que ya tengo'] },
@@ -229,13 +230,13 @@ function checkBudget(raw) {
     }
   }
   const ex = Array.isArray(raw.ingresosExtra) ? raw.ingresosExtra : ['Décimo tercero', 'Décimo cuarto'];
-  const seen = new Set([norm(OTHER.ingreso)]);
+  const seen = new Set([norm(OTHER.ingreso), norm(RECV)]);
   for (const e of ex) { const n = String(e ?? '').trim().slice(0, 40); if (n && !seen.has(norm(n))) { seen.add(norm(n)); b.ingresosExtra.push(n); } }
   if (raw.sobranteA) { const a = b.cuentas.find(c => norm(c.nombre) === norm(raw.sobranteA)); if (a) b.sobranteA = a.nombre; else err('cuentas', `El sobrante apunta a "${raw.sobranteA}", que no está en las cuentas.`); }
   if (!b.ingresos.length) err('ingresos', 'Agrega al menos un ingreso.');
   return { budget: b, errors };
 }
-const catsOf = (b, t) => t === 'gasto' ? [...b.topes.map(x => x.nombre), ...b.cuentas.filter(c => c.tipo === 'bolsillo').map(c => c.nombre), OTHER.gasto] : [...b.ingresosExtra, OTHER.ingreso];
+const catsOf = (b, t) => t === 'gasto' ? [...b.topes.map(x => x.nombre), ...b.cuentas.filter(c => c.tipo === 'bolsillo').map(c => c.nombre), OTHER.gasto] : [RECV, ...b.ingresosExtra, OTHER.ingreso];
 const validCats = (b, t) => [...catsOf(b, t), ...SYS];
 function checkInvs(raw, b) {
   const errors = [], invs = [], names = new Set();
@@ -490,6 +491,7 @@ function renderHome() {
       <div class="text-right"><p class="text-[11px] text-blue-100">${side[0]}</p><p id="heroDay" class="text-xl font-bold text-emerald-300">${side[1]}</p></div></div>
     ${closed || !x.caps.length ? '' : `<p class="text-xs text-blue-100 mt-3 pt-3 border-t border-white/20">Aparte, en tus topes quedan <b class="text-white">${fmt(x.left)}</b></p>`}
   </div>
+  ${closed ? '' : `<div class="grid grid-cols-2 gap-3"><button onclick="openAdd('gasto')" class="btn" style="background:#fff1f2;color:#be123c">− Gasté</button><button onclick="openAdd('ingreso')" class="btn" style="background:#ecfdf5;color:#047857">+ Recibí dinero</button></div>`}
   ${!closed && x.libre < 0 ? `<div class="warn">Te faltan ${fmt(-x.libre)} para cubrir lo planeado este mes. Recorta un gasto o un tope para no tocar tu ahorro.</div>` : ''}
   ${decs.length && !closed ? `<div class="note">${decs.map(q => `<p>🎁 ${q.nombre}: este mes recibirías cerca de <b>${fmt(q.monto)}</b>.</p>`).join('')}<p class="mt-1">Regístralo como ingreso cuando te llegue.</p></div>` : ''}${salaryCard(w)}${cashCard(w)}${alertsCard(x, w, closed)}${quickCard(w)}${paymentsCard(x)}
   ${x.caps.length ? `<div class="card p-4 space-y-3"><h2 class="text-sm font-bold">Topes de ${name}</h2>${x.caps.map(t => { const p = t.cap ? t.spent / t.cap * 100 : t.spent ? 101 : 0;
@@ -890,7 +892,9 @@ function setType(v) {
   for (const [id, k, c] of [['tGasto', 'gasto', RED], ['tIngreso', 'ingreso', GREEN], ['tMover', 'mover', 'text-[#1e3a8a]'], ['tRetiro', 'retiro', 'text-[#1e3a8a]']]) $(id).className = 'py-2.5 text-sm font-bold rounded-lg ' + (k === v ? 'bg-white shadow-sm ' + c : 'text-slate-500');
   $('tMover').disabled = !state.budget.cuentas.length || !!editId; $('tRetiro').disabled = !!editId; for (const id of ['tMover', 'tRetiro']) $(id).style.opacity = $(id).disabled ? .4 : 1;
   for (const [id, hide] of [['catBox', mv || atm], ['toBox', !mv], ['accBox', atm], ['feeBox', !atm], ['payBox', mv || atm], ['quick', mv]]) $(id).classList.toggle('hidden', hide);
-  $('accLabel').textContent = v === 'ingreso' ? 'Entra a' : 'Sale de'; quickButtons();
+  $('accLabel').textContent = v === 'ingreso' ? 'Entra a' : 'Sale de'; quickButtons(); $('fromBox').classList.add('hidden'); $('amtLabel').textContent = 'Monto ($)';
+  if (v === 'ingreso') $('fFrom').innerHTML = '<option value="">Otra persona o un pago</option>' + state.budget.ingresos.map((i, n) => i.rol || (i.hasta && ymNum(i.hasta) <= month) || i.nombre === 'Dinero que ya tengo' ? '' : `<option value="${n}">${esc(i.nombre)}</option>`).join('');
+  $('fNote').placeholder = v === 'ingreso' ? 'Ej. Me pagaron un trabajo' : '';
   if (atm) { $('fHint').textContent = 'Retirar no es gastar: tu dinero libre no baja. Bajará cuando registres en qué usaste el efectivo.'; return noteChips(); }
   if (mv) {
     const o = (x, l) => `<option value="${esc(x)}">${esc(l)}</option>`, acc = state.budget.cuentas.map(c => o(c.nombre, c.nombre)).join('');
@@ -901,6 +905,22 @@ function setType(v) {
   $('payLabel').textContent = out ? '¿Cómo pagaste?' : '¿Cómo lo recibiste?'; $('fPay').innerHTML = list.map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join('') + (out && !editId ? '<option value="+">+ Agregar tarjeta de crédito</option>' : '');
   $('fPay').value = out && list.some(x => x[0] === p) ? p : ''; payChanged();
   $('fCat').innerHTML = catsOf(state.budget, v).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''); defaultAccount();
+}
+// Al recibir más o menos de alguien que ya está en los ingresos fijos, se registra solo la diferencia
+function givenBy() {
+  const i = type === 'ingreso' && !editId && $('fCat').value === RECV && $('fFrom').value !== '' ? state.budget.ingresos[+$('fFrom').value] : null, d = $('fDate').value; if (!i || !validDate(d)) return null;
+  const ym = ymNum(d), extra = sum(state.txs.filter(t => t.type === 'ingreso' && t.cat === RECV && ymNum(t.date) === ym && t.note.startsWith('Extra de ' + i.nombre))), base = amountAt(i, ym);
+  return { i, ym, base, extra, diff: r2((parseFloat($('fAmount').value) || 0) - base - extra) };
+}
+function fromHint() {
+  if (type !== 'ingreso') return void ($('amtLabel').textContent = 'Monto ($)');
+  $('fromBox').classList.toggle('hidden', !!editId || $('fCat').value !== RECV); const g = givenBy(), v = parseFloat($('fAmount').value) || 0;
+  $('amtLabel').textContent = g ? '¿Cuánto te dio en total este mes? ($)' : 'Monto ($)';
+  $('fHint').textContent = !g ? 'Se suma a tu dinero libre. No registres aquí lo que ya está en tus ingresos de cada mes.' : `Ya cuentas con ${fmt(g.base)} suyos en ${MONTHS[g.ym % 12].toLowerCase()}${g.extra ? ` y ${fmt(g.extra)} extra` : ''}. ` + (!v ? 'Escribe el total y se guardará solo la diferencia.' : g.diff > 0 ? `Se sumarán ${fmt(g.diff)} extra.` : g.diff < 0 ? `Es ${fmt(-g.diff)} menos: se corregirá solo este mes.` : 'No hay diferencia que registrar.');
+}
+function lessIncome(g) { // recibió menos: el monto cambia solo ese mes
+  const c = g.i.cambios ||= [], next = changed(g.i, g.ym + 1), a = ymStr(g.ym), b = ymStr(g.ym + 1);
+  g.i.cambios = [...c.filter(x => x.desde !== a && x.desde !== b), { desde: a, monto: Math.max(0, r2(changed(g.i, g.ym) + g.diff)) }, { desde: b, monto: next }].sort((p, q) => p.desde.localeCompare(q.desde));
 }
 function payChanged() {
   if ($('fPay').value === '+') { $('fPay').value = ''; return openCard(-1); }
@@ -915,21 +935,24 @@ function defaultAccount() {
   const cat = $('fCat').value, acc = state.budget.cuentas, dec = type === 'ingreso' && norm(cat).startsWith('decimo') && acc.length > 0;
   const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
   $('fAcc').innerHTML = (dec ? opt('?', 'Elige el destino') : '') + opt('', FLOW) + acc.map(c => opt(c.nombre, c.nombre)).join('') + (dec && !editId ? acc.filter(c => c.tipo === 'ahorro').map(c => opt('½' + c.nombre, `Mitad ${c.nombre}, mitad flujo`)).join('') : '');
-  noteChips();
+  noteChips(); if (type === 'ingreso') fromHint();
   $('fAcc').value = dec ? '?' : type === 'gasto' && acc.some(c => c.tipo === 'bolsillo' && c.nombre === cat) ? cat : '';
 }
 function resetForm() {
   editId = null; $('txForm').reset(); setType('gasto'); defaultDate();
   $('formTitle').textContent = 'Nuevo registro'; $('fSubmit').textContent = 'Guardar'; $('fCancel').classList.add('hidden');
 }
+function openAdd(t) { resetForm(); setType(t); switchTab('add'); }
 function quickTope(i) { const t = state.budget.topes[i]; setType('gasto'); $('fCat').value = t.nombre; defaultAccount(); $('fAmount').value = amountAt(t, month) || ''; }
 $('txForm').addEventListener('submit', e => {
   e.preventDefault();
   const amount = r2(parseFloat($('fAmount').value)), acc = $('fAcc').value, date = $('fDate').value;
-  if (!(amount > 0)) return toast('Ingresa un monto válido');
+  const g = givenBy();
+  if (!(amount > 0) && !(g && amount === 0 && $('fAmount').value !== '')) return toast('Ingresa un monto válido');
   if (acc === '?') return toast('Elige a dónde va el décimo');
   if (!validDate(date) || ymNum(date) < ymNum(state.budget.inicio)) return toast(`La fecha debe ser desde ${ymName(ymNum(state.budget.inicio)).toLowerCase()}`);
-  const pay = $('fPay').value, note = $('fNote').value.trim(), old = state.txs.find(t => t.id === editId), n = Math.min(60, Math.max(1, Math.floor(+$('fCuotas').value) || 1));
+  if (g && !g.diff) return toast('Ese monto ya está contado');
+  const pay = $('fPay').value, typed = $('fNote').value.trim(), note = g && g.diff > 0 ? `Extra de ${g.i.nombre}${typed ? ': ' + typed : ''}`.slice(0, 80) : typed, old = state.txs.find(t => t.id === editId), n = Math.min(60, Math.max(1, Math.floor(+$('fCuotas').value) || 1));
   const make = (a, c, id) => ({ id: id || newId(), type, amount: a, cat: $('fCat').value, acc: c, date, note, pay, ...(old?.link ? { link: old.link } : {}), ...(old?.cut && old.pay === pay && old.date === date ? { cut: old.cut } : {}) });
   if (type === 'gasto') state.lastPay = pay;
   if (type === 'retiro') {
@@ -939,7 +962,9 @@ $('txForm').addEventListener('submit', e => {
     // Una compra en cuotas se reparte: cada mes cuenta solo su cuota
     const link = newId(), part = Math.floor(amount / n * 100) / 100, d = +date.slice(8);
     for (let i = 0; i < n; i++) { const m = ymNum(date) + i; state.txs.push({ ...make(i ? part : r2(amount - part * (n - 1)), acc), date: ymStr(m) + '-' + pad(Math.min(d, daysIn(m))), note: `${note || $('fCat').value} (${i + 1}/${n})`.slice(0, 80), link }); }
-  } else if (type === 'mover') {
+  } else if (g && g.diff < 0) { if (g.extra) return toast('Ya registraste un extra este mes. Bórralo en Historial y vuelve a escribir el total.'); lessIncome(g); }
+  else if (g) state.txs.push(make(g.diff, acc));
+  else if (type === 'mover') {
     const to = $('fTo').value; if (to === acc) return toast('Elige dos cuentas distintas');
     const link = newId(), leg = (ty, a) => ({ id: newId(), type: ty, amount, cat: MOVE, acc: a, date, note: note, link }); state.txs.push(leg('gasto', acc), leg('ingreso', to));
   } else if (editId) state.txs = state.txs.map(t => t.id === editId ? make(amount, acc, editId) : t);
