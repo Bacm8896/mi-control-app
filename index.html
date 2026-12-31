@@ -60,6 +60,7 @@ body{background:#f8fafc;color:#0f172a;padding-bottom:calc(150px + env(safe-area-
       <label id="toBox" class="lbl hidden">Entra a<select id="fTo" class="field"></select></label>
       <label class="lbl">Fecha<input id="fDate" type="date" class="field"></label>
       <label class="lbl">Nota (opcional)<input id="fNote" type="text" maxlength="80" class="field"></label>
+      <div id="noteSug" class="flex flex-wrap gap-2 hidden" aria-label="Notas sugeridas"></div>
       <p id="fHint" class="text-xs text-slate-500"></p>
       <div class="flex gap-2"><button id="fSubmit" class="btn teal flex-1"></button>
         <button type="button" id="fCancel" onclick="resetForm();switchTab('history')" class="btn gray hidden">Cancelar</button></div>
@@ -75,6 +76,7 @@ body{background:#f8fafc;color:#0f172a;padding-bottom:calc(150px + env(safe-area-
       </div>
       <div id="hList" class="space-y-2"></div>
     </div>
+    <div id="hNotes"></div>
     <div class="card p-4 space-y-3">
       <h2 class="text-sm font-bold">Cargar y respaldar</h2>
       <p class="text-xs text-slate-500">Tus datos viven solo en este navegador. Si lo limpias o cambias de celular, necesitarás el respaldo.</p>
@@ -369,6 +371,7 @@ function renderHome() {
     ${row(closed ? 'Gastado en topes' : 'Reservado en topes', '−' + fmt(closed ? x.inCaps : x.reserved), RED)}${row('Otros gastos', '−' + fmt(x.other), RED)}
     <div class="flex justify-between pt-2 text-sm font-bold"><span>${closed ? 'Resultado' : 'Libre'}</span><span>${fmt(hero)}</span></div>
     <button id="btnClose" onclick="${closed ? 'reopenMonth()' : 'askClose()'}" ${closed || canClose ? '' : 'disabled'} class="btn w-full mt-3 ${!closed && canClose ? 'blue' : 'gray'} ${closed || canClose ? '' : 'text-slate-500'}">${closed ? 'Reabrir ' + name : canClose ? 'Cerrar ' + name : `Podrás cerrar desde el 25 de ${name}`}</button></div>
+  ${notesCard(x.all.filter(t => t.type === 'gasto' && !t.acc && dailyCats().includes(t.cat)), `Gastos diarios de ${name}`, 5)}
   <div class="card p-4"><div class="flex justify-between mb-3"><h2 class="text-sm font-bold">Últimos movimientos</h2><button onclick="switchTab('history')" class="text-xs font-semibold text-[#0f766e]">Ver todo</button></div>
     <div class="space-y-2">${sorted(x.all).slice(0, 4).map(t => txRow(t)).join('') || `<p class="text-xs text-slate-500 text-center py-3">Aún no hay movimientos en ${name}.</p>`}</div></div>`;
 }
@@ -435,10 +438,35 @@ function txRow(t, actions) {
     <div class="text-right shrink-0"><p class="text-xs font-bold ${inc ? GREEN : RED}">${inc ? '+' : '−'}${fmt(t.amount)}</p>
     ${actions ? `${SYS.includes(t.cat) ? '' : `<button onclick="editTx('${esc(t.id)}')" class="text-xs font-semibold text-blue-700 py-1.5 px-1">Editar</button>`} <button onclick="askDelete('${esc(t.id)}')" class="text-xs font-semibold text-rose-600 py-1.5 px-1">Borrar</button>` : ''}</div></div>`;
 }
+// Agrupa gastos por nota, sin distinguir mayúsculas ni tildes
+function byNote(txs) {
+  const g = new Map();
+  for (const t of sorted(txs)) { const k = norm(t.note); if (!g.has(k)) g.set(k, { note: t.note, n: 0, total: 0 }); const x = g.get(k); x.n++; x.total += t.amount; }
+  return [...g.values()];
+}
+const dailyCats = () => [...state.budget.topes.filter(t => t.diario).map(t => t.nombre), OTHER.gasto];
+function notesCard(txs, title, max) {
+  const g = byNote(txs).sort((a, b) => b.total - a.total), rest = g.slice(max); if (!g.length) return '';
+  const times = n => n === 1 ? '1 vez' : n + ' veces';
+  return `<div class="card p-4 text-xs"><div class="flex justify-between gap-2 mb-2"><h2 class="text-sm font-bold">${title}</h2><span class="text-sm font-bold shrink-0">${fmt(sum(txs))}</span></div>
+    ${g.slice(0, max).map(x => row(`${x.note ? esc(x.note) : 'Sin nota'} <span class="text-slate-500">· ${times(x.n)}</span>`, fmt(x.total))).join('')}${rest.length ? row(`Otras ${rest.length} notas`, fmt(rest.reduce((a, x) => a + x.total, 0))) : ''}</div>`;
+}
+function noteChips() {
+  const cat = $('fCat').value, box = $('noteSug'); let list = [];
+  if (type !== 'mover') {
+    list = byNote(state.txs.filter(t => t.type === type && t.cat === cat && t.note)).sort((a, b) => b.n - a.n).slice(0, 6).map(x => x.note);
+    if (type === 'gasto' && list.length < 4 && state.budget.topes.some(t => t.diario && t.nombre === cat)) for (const x of ['Café', 'Snack', 'Almuerzo', 'Bus', 'Taxi']) if (list.length < 6 && !list.some(y => norm(y) === norm(x))) list.push(x);
+  }
+  box.classList.toggle('hidden', !list.length);
+  box.innerHTML = list.map(x => `<button type="button" data-note="${esc(x)}" class="btn gray truncate" style="padding:.5rem .75rem;max-width:100%">${esc(x)}</button>`).join('');
+}
+$('noteSug').addEventListener('click', e => { const b = e.target.closest('[data-note]'); if (b) $('fNote').value = b.dataset.note; });
 function renderHistory() {
   const sel = $('hCat'), cur = sel.value, cats = [...catsOf(state.budget, 'gasto'), ...catsOf(state.budget, 'ingreso'), ...SYS];
   sel.innerHTML = '<option value="">Categorías</option>' + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''); sel.value = cats.includes(cur) ? cur : '';
   const sc = $('hScope').value, list = sorted(state.txs.filter(t => { const m = ymNum(t.date); return (sc === 'all' || (sc === 'year' ? Math.floor(m / 12) === Math.floor(month / 12) : m === month)) && (!sel.value || t.cat === sel.value); }));
+  const daily = dailyCats(), spent = list.filter(t => t.type === 'gasto' && !SYS.includes(t.cat) && (sel.value || (!t.acc && daily.includes(t.cat))));
+  $('hNotes').innerHTML = notesCard(spent, sel.value ? `${esc(sel.value)} por nota` : 'Gastos diarios por nota', 15);
   $('hCount').textContent = list.length + (list.length === 1 ? ' registro' : ' registros');
   $('hList').innerHTML = list.slice(0, 300).map(t => txRow(t, true)).join('') + (list.length > 300 ? '<p class="text-xs text-slate-500 text-center">Se muestran los 300 más recientes.</p>' : '') || '<p class="text-xs text-slate-500 text-center py-4">No hay movimientos con este filtro.</p>';
 }
@@ -482,7 +510,7 @@ function setType(v) {
   if (mv) {
     const o = (x, l) => `<option value="${esc(x)}">${esc(l)}</option>`, acc = state.budget.cuentas.map(c => o(c.nombre, c.nombre)).join('');
     $('fAcc').innerHTML = o('', FLOW) + acc; $('fTo').innerHTML = o('', FLOW) + acc; $('fTo').value = state.budget.cuentas[0].nombre;
-    $('fHint').textContent = 'Pasa dinero entre tus cuentas. Si sale del flujo del mes, baja tu dinero libre.'; return;
+    $('fHint').textContent = 'Pasa dinero entre tus cuentas. Si sale del flujo del mes, baja tu dinero libre.'; return noteChips();
   }
   $('fHint').textContent = v === 'gasto' && state.budget.gastosFijos.length ? 'Los gastos fijos ya están descontados; no los registres aquí.' : '';
   $('fCat').innerHTML = catsOf(state.budget, v).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''); defaultAccount();
@@ -491,6 +519,7 @@ function defaultAccount() {
   const cat = $('fCat').value, acc = state.budget.cuentas, dec = type === 'ingreso' && norm(cat).startsWith('decimo') && acc.length > 0;
   const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
   $('fAcc').innerHTML = (dec ? opt('?', 'Elige el destino') : '') + opt('', FLOW) + acc.map(c => opt(c.nombre, c.nombre)).join('') + (dec && !editId ? acc.filter(c => c.tipo === 'ahorro').map(c => opt('½' + c.nombre, `Mitad ${c.nombre}, mitad flujo`)).join('') : '');
+  noteChips();
   $('fAcc').value = dec ? '?' : type === 'gasto' && acc.some(c => c.tipo === 'bolsillo' && c.nombre === cat) ? cat : '';
 }
 function resetForm() {
