@@ -16,3 +16,14 @@ self.addEventListener('fetch', e => {
     finally { clearTimeout(timer); }
   })());
 });
+// Compara la versión abierta con la publicada y avisa a la app
+self.addEventListener('message', e => {
+  if (e.data?.type !== 'check') return;
+  e.waitUntil((async () => {
+    try {
+      const r = await fetch('./', { cache: 'no-cache' }), copy = r.clone(), v = (await r.text()).match(/const VERSION = '([^']+)'/)?.[1]; if (!r.ok || !v) throw 0;
+      if (v !== e.data.version) await (await caches.open(CACHE)).put('./', copy);
+      e.source.postMessage(v === e.data.version ? { type: 'same' } : { type: 'update', version: v });
+    } catch (_) { e.source.postMessage({ type: 'error' }); }
+  })());
+});

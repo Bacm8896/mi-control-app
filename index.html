@@ -48,6 +48,7 @@ body{background:#f8fafc;color:#0f172a;padding-bottom:calc(150px + env(safe-area-
   </div>
 </header>
 
+<div id="updateBar" class="hidden max-w-lg mx-auto px-4 pt-4"><div class="note flex justify-between items-center gap-3"><span>Hay una versión nueva: <b id="newVersion"></b>. Tus datos se conservan.</span><button onclick="location.reload()" class="font-bold underline shrink-0">Actualizar</button></div></div>
 <main class="max-w-lg mx-auto px-4 pt-4">
   <section id="view-start" class="hidden space-y-4"></section>
   <section id="view-home" class="hidden space-y-4"></section>
@@ -126,7 +127,7 @@ body{background:#f8fafc;color:#0f172a;padding-bottom:calc(150px + env(safe-area-
 
 <script>
 'use strict';
-const KEY = 'mi_control_v3';
+const VERSION = '1.0.0', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -336,13 +337,19 @@ function save() {
 
 // ---------- Rol de pagos (Ecuador) ----------
 const IESS_RATE = { publico: 11.45, privado: 9.45 }, RESERVE = 8.33, SBU = 500;
-const IESS_ON_DECIMOS = 2027 * 12; // los décimos pagan aporte al IESS por lo ganado desde enero de 2027
-const newRol = () => ({ sector: 'privado', cobro: 'siguiente', ingreso: '', diaPago: '', fondos: 'mensual', decimo3: 'acumulado', decimo4: 'acumulado', region: 'sierra', sbu: SBU, otros: '', prestamos: [] });
+// Los décimos pagan aporte al IESS por lo ganado desde enero de 2027. Si la Corte Constitucional anula la norma, poner aquí el último mes en que rigió (año * 12 + mes - 1)
+const DECIMO_LAW = { from: 2027 * 12, to: null };
+const taxedDecimo = (r, m) => r.iessDecimo !== 'no' && m >= DECIMO_LAW.from && (DECIMO_LAW.to === null || m <= DECIMO_LAW.to);
+// Comisión anotada del mes o, si falta, el mínimo esperado
+const commission = (r, m) => r.sector === 'privado' && r.comisiona === 'si' ? r.comisiones.find(c => ymNum(c.mes) === m)?.monto ?? r.comision : 0;
+const newRol = () => ({ sector: 'privado', cobro: 'siguiente', ingreso: '', diaPago: '', fondos: 'mensual', decimo3: 'acumulado', decimo4: 'acumulado', region: 'sierra', sbu: SBU, otros: '', iessDecimo: 'ley', comisiona: 'no', comision: '', comisiones: [], prestamos: [] });
 function checkRol(r, nombre, err) {
   if (!r || typeof r !== 'object') return err('ingresos', `"${nombre}": el rol de pagos no es válido.`), newRol();
   const o = {}, pick = (k, list, l) => { o[k] = list.includes(r[k]) ? r[k] : list[0]; if (r[k] != null && !list.includes(r[k])) err('ingresos', `"${nombre}": "${l}" debe ser ${list.map(x => `"${x}"`).join(' o ')}.`); };
   pick('sector', ['privado', 'publico'], 'sector'); pick('cobro', ['siguiente', 'mismo'], 'cobro'); pick('fondos', ['mensual', 'acumulado'], 'fondos');
-  pick('decimo3', ['acumulado', 'mensual'], 'decimo3'); pick('decimo4', ['acumulado', 'mensual'], 'decimo4'); pick('region', ['sierra', 'costa'], 'region');
+  pick('decimo3', ['acumulado', 'mensual'], 'decimo3'); pick('decimo4', ['acumulado', 'mensual'], 'decimo4'); pick('region', ['sierra', 'costa'], 'region'); pick('iessDecimo', ['ley', 'no'], 'iessDecimo'); pick('comisiona', ['no', 'si'], 'comisiona');
+  o.comision = num(r.comision === '' ? 0 : r.comision ?? 0); if (o.comision === null) { err('ingresos', `"${nombre}": la comisión mínima no es válida.`); o.comision = 0; }
+  o.comisiones = (Array.isArray(r.comisiones) ? r.comisiones : []).filter(c => validYm(c?.mes) && num(c.monto) !== null).map(c => ({ mes: c.mes, monto: num(c.monto) }));
   o.ingreso = ''; if (r.ingreso) { if (validDate(String(r.ingreso))) o.ingreso = r.ingreso; else err('ingresos', `"${nombre}": la fecha en que entraste a trabajar no es válida.`); }
   if (r.diaPago) { if (Number.isInteger(+r.diaPago) && +r.diaPago >= 1 && +r.diaPago <= 31) o.diaPago = +r.diaPago; else err('ingresos', `"${nombre}": el día de cobro debe ir de 1 a 31.`); }
   o.sbu = num(r.sbu ?? SBU) || SBU; o.otros = num(r.otros === '' ? 0 : r.otros ?? 0); if (o.otros === null) { err('ingresos', `"${nombre}": "otros descuentos" no es válido.`); o.otros = 0; }
@@ -360,13 +367,13 @@ const changed = (it, ym) => { let v = it.monto; for (const c of it.cambios || []
 // pm es el mes en que se cobra el rol; puede usarse en el presupuesto del mes siguiente
 function rolAt(it, pm) {
   if (!active(it, pm)) return null;
-  const r = it.rol, bruto = changed(it, pm), rate = IESS_RATE[r.sector] / 100, year = r.ingreso ? ymNum(r.ingreso) + 12 : 0;
+  const r = it.rol, sueldo = changed(it, pm), com = commission(r, pm), bruto = r2(sueldo + com), rate = IESS_RATE[r.sector] / 100, year = r.ingreso ? ymNum(r.ingreso) + 12 : 0;
   const part = !r.ingreso || pm > year ? 1 : pm < year ? 0 : Math.min(30, 31 - Math.min(30, +r.ingreso.slice(8))) / 30;
   const reserve = r2(bruto * RESERVE / 100 * part), d3 = r.decimo3 === 'mensual' ? r2(bruto / 12) : 0, d4 = r.decimo4 === 'mensual' ? r2(r.sbu / 12) : 0;
   const start = it.desde ? ymNum(it.desde) : pm;
   const loans = r.prestamos.filter(l => pm <= ymNum(l.hasta)).map(l => ({ nombre: l.nombre, monto: loanAt(l, start, pm) }));
-  const iess = r2(bruto * rate), iessDec = pm >= IESS_ON_DECIMOS ? r2((d3 + d4) * rate) : 0;
-  return { bruto, rate: IESS_RATE[r.sector], iess, reserve, part, saved: r.fondos === 'acumulado', d3, d4, iessDec, loans, otros: r.otros, net: r2(bruto + (r.fondos === 'mensual' ? reserve : 0) + d3 + d4 - iess - iessDec - r.otros - loans.reduce((a, l) => a + l.monto, 0)) };
+  const iess = r2(bruto * rate), iessDec = taxedDecimo(r, pm) ? r2((d3 + d4) * rate) : 0;
+  return { bruto, sueldo, com, comReal: r.comisiones.some(c => ymNum(c.mes) === pm), rate: IESS_RATE[r.sector], iess, reserve, part, saved: r.fondos === 'acumulado', d3, d4, iessDec, loans, otros: r.otros, net: r2(bruto + (r.fondos === 'mensual' ? reserve : 0) + d3 + d4 - iess - iessDec - r.otros - loans.reduce((a, l) => a + l.monto, 0)) };
 }
 // En el sistema alemán la cuota baja un poco cada mes, de la primera a la última
 function loanAt(l, start, pm) { const n = ymNum(l.hasta) - start; return l.cuotaFinal === null || l.cuotaFinal === undefined || n <= 0 ? l.cuota : r2(l.cuota + (l.cuotaFinal - l.cuota) * Math.max(0, pm - start) / n); }
@@ -374,14 +381,24 @@ const rolMonth = (it, ym) => ym - (it.rol.cobro === 'siguiente' ? 1 : 0);
 // Décimos acumulados que se pagan en un mes
 function decimosAt(it, pm) {
   const r = it.rol, out = [], rate = IESS_RATE[r.sector] / 100, inYear = pm % 12, d4 = r.region === 'sierra' ? 7 : 2;
-  const calc = (from, base) => { let n = 0, tax = 0; for (let m = from; m < from + 12; m++) if (!r.ingreso || m > ymNum(r.ingreso)) { n++; if (m >= IESS_ON_DECIMOS) tax++; } else if (m === ymNum(r.ingreso)) { const f = (31 - Math.min(30, +r.ingreso.slice(8))) / 30; n += f; if (m >= IESS_ON_DECIMOS) tax += f; } return r2(base / 12 * n - base / 12 * tax * rate); };
+  const first = it.desde ? ymNum(it.desde) : pm;
+  const calc = (from, base) => { let total = 0, tax = 0; for (let m = from; m < from + 12; m++) { const f = !r.ingreso || m > ymNum(r.ingreso) ? 1 : m === ymNum(r.ingreso) ? (31 - Math.min(30, +r.ingreso.slice(8))) / 30 : 0, v = base(m) / 12 * f; total += v; if (taxedDecimo(r, m)) tax += v * rate; } return { monto: r2(total - tax), iess: r2(tax) }; };
   if (!active(it, pm)) return out;
-  if (r.decimo3 === 'acumulado' && inYear === 11) out.push({ nombre: 'Décimo tercero', monto: calc(pm - 12, changed(it, pm)) });
-  if (r.decimo4 === 'acumulado' && inYear === d4) out.push({ nombre: 'Décimo cuarto', monto: calc(pm - 12, r.sbu) });
+  if (r.decimo3 === 'acumulado' && inYear === 11) out.push({ nombre: 'Décimo tercero', ...calc(pm - 12, m => changed(it, Math.max(m, first)) + (m >= first ? commission(r, m) : 0)) });
+  if (r.decimo4 === 'acumulado' && inYear === d4) out.push({ nombre: 'Décimo cuarto', ...calc(pm - 12, () => r.sbu) });
   return out;
 }
+// Lo que el IESS ha descontado de los décimos hasta un mes: sirve para revisar una devolución
+function decimoTaxed(it, upto) { let t = 0; for (let m = Math.max(ymNum(it.desde), DECIMO_LAW.from); m <= upto; m++) t += (rolAt(it, m)?.iessDec || 0) + decimosAt(it, m).reduce((a, d) => a + d.iess, 0); return r2(t); }
+function askCommission(n, pm) {
+  const it = state.budget.ingresos[n], old = it.rol.comisiones.find(c => ymNum(c.mes) === pm);
+  modal(`Comisión de ${ymName(pm).toLowerCase()}`, `<p class="mb-3">Escribe la comisión que aparece en tu rol, antes de descuentos. Si no hubo, pon 0.</p><label class="lbl">Comisión ($)<input id="comVal" type="number" inputmode="decimal" min="0" step="0.01" value="${old?.monto ?? ''}" class="field"></label>`, () => {
+    const v = num($('comVal').value); if (v === null) return toast('Escribe un monto válido'); it.rol.comisiones = [...it.rol.comisiones.filter(c => ymNum(c.mes) !== pm), { mes: ymStr(pm), monto: v }].sort((a, b) => a.mes.localeCompare(b.mes));
+    state.pending++; const ok = save(); render(); if (ok) toast('Comisión anotada');
+  }, 'Guardar');
+}
 function rolRows(x) {
-  return row('Sueldo del contrato', fmt(x.bruto)) + row(`Aporte al IESS (${x.rate}%)`, '−' + fmt(x.iess), RED) +
+  return row('Sueldo del contrato', fmt(x.sueldo)) + (x.com || x.comReal ? row(`Comisiones${x.comReal ? '' : ' <span class="text-slate-500">· mínimo esperado</span>'}`, '+' + fmt(x.com), GREEN) : '') + row(`Aporte al IESS (${x.rate}%)`, '−' + fmt(x.iess), RED) +
     (x.reserve ? row(x.saved ? 'Fondos de reserva <span class="text-slate-500">· se guardan en el IESS</span>' : `Fondos de reserva${x.part < 1 ? ' <span class="text-slate-500">· mes incompleto</span>' : ''}`, x.saved ? fmt(x.reserve) : '+' + fmt(x.reserve), x.saved ? 'text-slate-500' : GREEN) : x.part === 0 ? row('Fondos de reserva', 'Al cumplir un año', 'text-slate-500') : '') +
     (x.d3 ? row('Décimo tercero mensual', '+' + fmt(x.d3), GREEN) : '') + (x.d4 ? row('Décimo cuarto mensual', '+' + fmt(x.d4), GREEN) : '') + (x.iessDec ? row('IESS sobre los décimos', '−' + fmt(x.iessDec), RED) : '') +
     x.loans.map(l => row(esc(l.nombre), '−' + fmt(l.monto), RED)).join('') + (x.otros ? row('Otros descuentos', '−' + fmt(x.otros), RED) : '') +
@@ -571,12 +588,12 @@ function renderHome() {
   </div>
   ${closed ? '' : `<div class="grid grid-cols-2 gap-3"><button onclick="openAdd('gasto')" class="btn" style="background:#fff1f2;color:#be123c">− Gasté</button><button onclick="openAdd('ingreso')" class="btn" style="background:#ecfdf5;color:#047857">+ Recibí dinero</button></div>`}
   ${!closed && x.libre < 0 ? `<div class="warn">Te faltan ${fmt(-x.libre)} para cubrir lo planeado este mes. Recorta un gasto o un tope para no tocar tu ahorro.</div>` : ''}
-  ${decs.length && !closed ? `<div class="note">${decs.map(q => `<p>🎁 ${q.nombre}: este mes recibirías cerca de <b>${fmt(q.monto)}</b>.</p>`).join('')}<p class="mt-1">Regístralo como ingreso cuando te llegue.</p></div>` : ''}${salaryCard(w)}${cashCard(w)}${alertsCard(x, w, closed)}${quickCard(w)}${paymentsCard(x)}
+  ${decs.length && !closed ? `<div class="note">${decs.map(q => `<p>🎁 ${q.nombre}: este mes recibirías cerca de <b>${fmt(q.monto)}</b>${q.iess ? `, sin ${fmt(q.iess)} que van al IESS` : ''}.</p>`).join('')}<p class="mt-1">Regístralo como ingreso cuando te llegue.</p></div>` : ''}${salaryCard(w)}${cashCard(w)}${closed ? '' : pays.map(i => { const pm = rolMonth(i, month), v = rolAt(i, pm); return v && i.rol.comisiona === 'si' && i.rol.sector === 'privado' && !v.comReal && pm <= nowYm() ? `<div class="note flex justify-between items-center gap-3"><span>Falta tu comisión de ${MONTHS[pm % 12].toLowerCase()}. ${v.com ? `Se cuenta el mínimo de ${fmt(v.com)}.` : 'Por ahora se cuenta $0.'}</span><button onclick="askCommission(${state.budget.ingresos.indexOf(i)},${pm})" class="font-bold underline shrink-0">Anotar</button></div>` : ''; }).join('')}${alertsCard(x, w, closed)}${quickCard(w)}${paymentsCard(x)}
   ${x.caps.length ? `<div class="card p-4 space-y-3"><h2 class="text-sm font-bold">Topes de ${name}</h2>${x.caps.map(t => { const p = t.cap ? t.spent / t.cap * 100 : t.spent ? 101 : 0;
     return `<div><div class="flex justify-between text-xs gap-2"><span class="font-semibold min-w-0">${esc(t.nombre)}${t.cada !== 'mes' ? ` <span class="font-normal text-slate-500">· ${t.n} ${plural(t.cada, t.n)}</span>` : ''}</span><span class="shrink-0 font-semibold ${p > 100 ? RED : ''}">${fmt(t.spent)} / ${fmt(t.cap)}</span></div>
     <div class="h-2 mt-1.5 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full ${p > 100 ? 'bg-rose-500' : p > 80 ? 'bg-amber-400' : 'bg-emerald-500'}" style="width:${Math.min(100, p)}%"></div></div></div>`; }).join('')}</div>` : ''}
   <div class="card p-4 text-xs"><h2 class="text-sm font-bold mb-2">Desglose de ${name}</h2>
-    ${row('Ingresos fijos', fmt(x.income - x.expected))}${x.expected ? row('Por cobrar, estimado', '+' + fmt(x.expected), 'text-amber-800') : ''}${pays.map(i => { const v = rolAt(i, rolMonth(i, month)); return v ? `<details class="py-1.5 border-b border-slate-100"><summary class="font-semibold text-[#0f766e]">Ver rol de ${esc(i.nombre)}${i.rol.cobro === 'siguiente' ? `, cobrado en ${MONTHS[(month + 11) % 12].toLowerCase()}` : ''}</summary><div class="bg-slate-50 rounded-xl p-3 mt-2">${rolRows(v)}</div></details>` : ''; }).join('')}${row('Dinero recibido', '+' + fmt(x.extra), GREEN)}
+    ${row('Ingresos fijos', fmt(x.income - x.expected))}${x.expected ? row('Por cobrar, estimado', '+' + fmt(x.expected), 'text-amber-800') : ''}${pays.map(i => { const v = rolAt(i, rolMonth(i, month)); return v ? `<details class="py-1.5 border-b border-slate-100"><summary class="font-semibold text-[#0f766e]">Ver rol de ${esc(i.nombre)}${i.rol.cobro === 'siguiente' ? `, cobrado en ${MONTHS[(month + 11) % 12].toLowerCase()}` : ''}</summary><div class="bg-slate-50 rounded-xl p-3 mt-2">${rolRows(v)}${i.rol.comisiona === 'si' && i.rol.sector === 'privado' ? `<button onclick="askCommission(${state.budget.ingresos.indexOf(i)},${rolMonth(i, month)})" class="btn gray w-full mt-2">${v.comReal ? 'Corregir' : 'Anotar'} comisión de ${MONTHS[rolMonth(i, month) % 12].toLowerCase()}</button>` : ''}${(t => t ? `<p class="pt-2 text-slate-600">El IESS te habrá descontado ${fmt(t)} de tus décimos hasta este rol. Guarda tus roles por si se ordena devolverlo.</p>` : '')(decimoTaxed(i, rolMonth(i, month)))}</div></details>` : ''; }).join('')}${row('Dinero recibido', '+' + fmt(x.extra), GREEN)}
     ${x.carry ? row(x.carry < 0 ? 'Exceso del mes anterior' : 'Sobrante del mes anterior', (x.carry > 0 ? '+' : '') + fmt(x.carry), x.carry < 0 ? RED : GREEN) : ''}
     ${row('Gastos fijos', '−' + fmt(x.fixed), RED)}${row('Aportes a tus cuentas', '−' + fmt(x.saving), 'text-[#1e3a8a]')}
     ${row(closed ? 'Gastado en topes' : 'Reservado en topes', '−' + fmt(closed ? x.inCaps : x.reserved), RED)}${row('Otros gastos', '−' + fmt(x.other), RED)}
@@ -1097,6 +1114,8 @@ function rolCard(it, i) {
     <label class="lbl">Primer mes en que cobras este sueldo<input type="month" placeholder="2027-01" value="${esc(it.desde || D.inicio)}" data-s="ingresos" data-i="${i}" data-k="desde" class="field"></label>
     ${f('diaPago', '¿Qué día del mes te pagan?', 'number', r.diaPago, 'inputmode="numeric" min="1" max="31" step="1" placeholder="Ej. 30"')}<p class="text-xs text-slate-500">Si te pagan el último día del mes, escribe 31.</p>
     ${ROL_Q.filter(q => q[0] !== 'region' || r.decimo4 === 'acumulado').map(([k, l, o]) => `<label class="lbl">${l}<select ${at(k)} class="field">${o.map(([v, t]) => `<option value="${v}" ${r[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>${k === 'cobro' && r.cobro === 'siguiente' ? '<p class="text-xs text-slate-500">Para el primer mes, agrega también "Dinero que ya tengo" con lo que te queda para gastar.</p>' : ''}${k === 'fondos' ? f('ingreso', '¿Cuándo entraste a trabajar ahí?', 'date', r.ingreso) + '<p class="text-xs text-slate-500">Los fondos de reserva empiezan al cumplir un año. Déjalo vacío si ya lo cumpliste.</p>' : ''}`).join('')}
+    <label class="lbl">¿Te descuentan IESS de los décimos?<select ${at('iessDecimo')} class="field"><option value="ley" ${r.iessDecimo !== 'no' ? 'selected' : ''}>Sí, según la ley vigente</option><option value="no" ${r.iessDecimo === 'no' ? 'selected' : ''}>No, en mi rol no aparece</option></select></label><p class="text-xs text-slate-500">La norma rige desde enero de 2027 y está demandada. Si cambia, se actualizará la app.</p>
+    ${r.sector === 'privado' ? `<label class="lbl">¿Ganas comisiones u horas extra?<select ${at('comisiona')} class="field"><option value="no" ${r.comisiona !== 'si' ? 'selected' : ''}>No</option><option value="si" ${r.comisiona === 'si' ? 'selected' : ''}>Sí, varían cada mes</option></select></label>${r.comisiona === 'si' ? f('comision', '¿Cuánto ganas de comisión en un mes malo? ($)', 'number', r.comision || '', money) + '<p class="text-xs text-slate-500">Cada mes anotas la real. Cuenta para el IESS, los fondos de reserva y el décimo tercero.</p>' : ''}` : ''}
     <p class="lbl pt-1">Préstamos que te descuentan del sueldo</p>
     ${r.prestamos.map((l, n) => `<div class="bg-slate-50 rounded-xl p-3 space-y-2"><div class="flex gap-2 items-end"><div class="flex-1 min-w-0">${f('nombre', 'Préstamo', 'text', l.nombre, 'maxlength="40"', n)}</div><button type="button" onclick="D.ingresos[${i}].rol.prestamos.splice(${n},1);renderEditor()" class="btn red" aria-label="Quitar préstamo">✕</button></div><div class="grid grid-cols-2 gap-2">${f('cuota', 'Cuota mensual', 'number', l.cuota, money, n)}${f('cuotaFinal', 'Última cuota, si baja', 'number', l.cuotaFinal, money, n)}</div>${f('hasta', 'Mes de la última cuota', 'month', l.hasta, 'placeholder="2027-09"', n)}</div>`).join('')}
     <div class="flex flex-wrap gap-2">${['Quirografario BIESS', 'Hipotecario BIESS', 'Otro préstamo'].map(t => `<button type="button" onclick="D.ingresos[${i}].rol.prestamos.push({nombre:'${t}',cuota:'',cuotaFinal:'',hasta:''});renderEditor()" class="btn gray" style="padding:.5rem .75rem;font-size:.75rem">+ ${t}</button>`).join('')}</div>
@@ -1120,7 +1139,7 @@ function rolPreview(i) {
   const it = D.ingresos[i], c = checkBudget({ inicio: D.inicio, ingresos: [{ ...it, monto: it.monto || 0, desde: it.desde || D.inicio }] });
   if (c.errors.length || !c.budget.ingresos[0]) return '<p class="text-slate-600">Completa el sueldo y los préstamos para ver cuánto te depositan.</p>';
   const o = c.budget.ingresos[0], m = ymNum(o.desde), x = rolAt(o, m), y = rolAt(o, m + 1); let dec = []; for (let k = m; k < m + 12; k++) dec.push(...decimosAt(o, k).map(q => ({ ...q, k })));
-  return `<p class="font-bold mb-1">Rol de ${ymName(m).toLowerCase()}</p>${rolRows(x)}${y && y.net !== x.net ? `<p class="pt-2 text-slate-600">En ${ymName(m + 1).toLowerCase()} te depositarían ${fmt(y.net)}.</p>` : ''}${dec.map(q => `<p class="pt-1 text-slate-600">${q.nombre} en ${ymName(q.k).toLowerCase()}: cerca de ${fmt(q.monto)}, ya con el IESS.</p>`).join('')}`;
+  return `<p class="font-bold mb-1">Rol de ${ymName(m).toLowerCase()}</p>${rolRows(x)}${y && y.net !== x.net ? `<p class="pt-2 text-slate-600">En ${ymName(m + 1).toLowerCase()} te depositarían ${fmt(y.net)}.</p>` : ''}${dec.map(q => `<p class="pt-1 text-slate-600">${q.nombre} en ${ymName(q.k).toLowerCase()}: cerca de ${fmt(q.monto)}${q.iess ? `, ya sin ${fmt(q.iess)} de IESS` : ''}.</p>`).join('')}`;
 }
 function setRol(i, on) { const it = D.ingresos[i]; it.monto = ''; it.cambios = []; if (on) it.rol = newRol(); else { delete it.rol; delete it.desde; } renderEditor(); }
 function itemCard(sec, it, i) {
@@ -1164,6 +1183,7 @@ function renderEditor() {
     <div id="edSum">${draftSummary()}</div>
     <div class="flex gap-2">${wiz ? `<button onclick="wizBack()" class="btn gray">Atrás</button><button onclick="wizNext()" class="btn blue flex-1">${step < 3 ? 'Siguiente' : 'Terminar'}</button>` : `<button onclick="switchTab('home')" class="btn gray">Cancelar</button><button onclick="saveBudget()" class="btn teal flex-1">Guardar ajustes</button>`}</div>
     ${wiz ? '' : `<div class="card p-4 space-y-3"><h3 class="text-sm font-bold">PIN de entrada</h3><p class="text-xs text-slate-500">Evita miradas si prestas el celular. No cifra tus datos.</p><div class="flex gap-2"><button onclick="askPin()" class="btn blue flex-1">${state.pin ? 'Cambiar PIN' : 'Poner un PIN'}</button>${state.pin ? '<button onclick="removePin()" class="btn gray flex-1">Quitar PIN</button>' : ''}</div></div>`}
+    ${wiz ? '' : `<div class="card p-4 space-y-3 text-xs"><div class="flex justify-between gap-2"><h3 class="text-sm font-bold">Versión ${VERSION}</h3><span class="text-slate-500">${VERSION_DATE}</span></div><div><p class="font-semibold mb-1">Valores que usa esta versión</p>${row('Salario básico', fmt(SBU))}${row('Tabla de impuesto a la renta', TAX_YEAR)}${row('IVA', IVA + '%')}${row('IESS público, privado, independiente', `${IESS_RATE.publico}, ${IESS_RATE.privado}, ${SELF_IESS}%`)}${row('IESS sobre décimos', DECIMO_LAW.to === null ? 'Desde enero de 2027' : `Hasta ${ymName(DECIMO_LAW.to).toLowerCase()}`)}</div><button onclick="checkUpdate(true)" class="btn gray w-full">Buscar actualización</button></div>`}
     ${wiz ? '' : `<button onclick="askWipe()" class="btn red w-full">Borrar todo y empezar de cero</button>`}`;
 }
 $('view-settings').addEventListener('input', e => {
@@ -1179,7 +1199,7 @@ $('view-settings').addEventListener('input', e => {
   if (s === 'ingresos' && D.ingresos[+i].rol) $('rol_' + i).innerHTML = rolPreview(+i);
   $('edSum').innerHTML = draftSummary();
 });
-$('view-settings').addEventListener('change', e => { if (['cadaMeses', 'cada', 'diario'].includes(e.target.dataset.k) || ['cobro', 'decimo4'].includes(e.target.dataset.r)) renderEditor(); });
+$('view-settings').addEventListener('change', e => { if (['cadaMeses', 'cada', 'diario'].includes(e.target.dataset.k) || ['cobro', 'decimo4', 'sector', 'comisiona'].includes(e.target.dataset.r)) renderEditor(); });
 function addItem(sec, n) {
   const it = blank(sec, n < 0 ? '' : SECTIONS[sec].sug[n]);
   if (it.nombre === 'Sueldo') it.rol = newRol(); if (it.nombre === 'Trabajo independiente') { it.variable = true; it.apartar = ''; } if (it.nombre === 'Dinero que ya tengo') { it.hasta = D.inicio; it._open = 1; }
@@ -1304,7 +1324,7 @@ Cuando todo esté claro, entrégame un archivo .json o un solo bloque de código
 Reglas:
 - Fechas de mes como "2027-01". Montos como números, con punto decimal y sin símbolo.
 - "ingresos": lo que llega todos los meses. Para el sueldo usa "rol": "monto" es el sueldo del contrato sin descuentos y la app calcula el IESS, fondos de reserva y préstamos. No pongas esos descuentos en "gastosFijos" ni en "deudas". Si solo sé cuánto me depositan, pon ese valor en "monto" y omite "rol".
-- En "rol" pregúntame: "sector" (privado o publico), "cobro" ("siguiente" si el sueldo de fin de mes paga el mes siguiente, o "mismo"), "ingreso" (fecha en que entré a trabajar), "diaPago" (día en que me pagan; 31 si es el último del mes), "fondos" (mensual, o acumulado si se quedan en el IESS), "decimo3" y "decimo4" (acumulado o mensual), "region" (sierra o costa) y "prestamos" que me descuentan. "cuotaFinal" solo si la cuota baja cada mes. En el sueldo, "desde" es el primer mes en que lo cobro.
+- En "rol" pregúntame: "sector" (privado o publico), "cobro" ("siguiente" si el sueldo de fin de mes paga el mes siguiente, o "mismo"), "ingreso" (fecha en que entré a trabajar), "diaPago" (día en que me pagan; 31 si es el último del mes), "fondos" (mensual, o acumulado si se quedan en el IESS), "decimo3" y "decimo4" (acumulado o mensual), "region" (sierra o costa) y "prestamos" que me descuentan. "cuotaFinal" solo si la cuota baja cada mes. En empresa privada, si gano comisiones u horas extra, agrega en "rol": "comisiona": "si" y "comision" con lo mínimo de un mes malo. Si en mi rol no aparece el descuento del IESS a los décimos, agrega "iessDecimo": "no". En el sueldo, "desde" es el primer mes en que lo cobro.
 - Si trabajo por mi cuenta y no tengo sueldo fijo, usa { "nombre": "Trabajo independiente", "variable": true, "monto": 300, "apartar": 15, "regimen": "general", "iva": false, "iess": 500 }: "monto" es lo mínimo que cobro en un mes malo (0 si prefiero contar solo lo cobrado) y "apartar" es el porcentaje para IVA e impuestos (0 si no aparto). "regimen" es "general" para servicios profesionales o "rimpe" para negocios; "iva" es true si mis cobros incluyen IVA; "iess" es el ingreso que declaro si pago mi propio IESS (0 si no; mínimo 500). Pregúntame todo eso; no calcules mis impuestos y no repitas ese IESS en "gastosFijos". Los pagos ya recibidos van en "movimientos", con ese nombre como "categoria".
 - Si cobro a fin de mes para el siguiente, pregúntame cuánto tengo para el primer mes y ponlo como "Dinero que ya tengo", con "hasta" en ese mes.
 - "desde" es opcional en cualquier elemento que empiece después del inicio.
@@ -1454,7 +1474,19 @@ function exportCSV() {
 // ---------- Arranque ----------
 $('nav').innerHTML = [['home', '🏠', 'Inicio'], ['add', '➕', 'Registrar'], ['accounts', '🏦', 'Cuentas'], ['history', '📋', 'Historial'], ['stats', '📊', 'Análisis']].map(([k, i, l]) => `<button data-tab="${k}" onclick="${k === 'add' ? 'resetForm();' : ''}switchTab('${k}')" class="flex flex-col items-center py-1"><span class="ico px-3 py-0.5 rounded-full text-base">${i}</span>${l}</button>`).join('');
 load(); render(); if (state.budget) resetForm(); switchTab('home'); lock();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// La página no puede conectarse a internet; el service worker compara la versión publicada
+let asked = false;
+function checkUpdate(manual) {
+  asked = !!manual; const w = navigator.serviceWorker?.controller; if (!w) return manual && toast('Cierra la app y ábrela de nuevo con internet'); w.postMessage({ type: 'check', version: VERSION });
+}
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data?.type === 'update') { $('newVersion').textContent = String(e.data.version).slice(0, 12); $('updateBar').classList.remove('hidden'); if (asked) scrollTo(0, 0); }
+    else if (asked) toast(e.data?.type === 'same' ? 'Tienes la última versión' : 'No se pudo revisar. Comprueba tu internet.'); asked = false;
+  });
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => setTimeout(checkUpdate, 1500)).catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+}
 navigator.storage?.persist?.().catch(() => {});
 </script>
 </body>
