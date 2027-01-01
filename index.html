@@ -152,7 +152,7 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 
 <script>
 'use strict';
-const VERSION = '1.3.0', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
+const VERSION = '1.3.1', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -851,7 +851,7 @@ async function openPdf(data, password, retry) {
   }
   for (const l of lines) { l.items.sort((a, b) => a.x - b.x); l.text = l.items.map(i => i.s).join(' '); }
   if (lines.length < 3) { const r = await readPhoto(doc); doc.destroy(); if (r === false) return; pdfData = r; }
-  else { doc.destroy(); pdfData = parseStatement(lines, state.cards[pdfCard]); }
+  else { doc.destroy(); pdfData = parseStatement(lines, state.cards[pdfCard]); settle(pdfData); }
   if (!pdfData.rows.length && pdfData.total === null) return showPdfFail('No reconocí consumos ni el total en este PDF. Puede que tu banco use un formato distinto.'); renderPdf();
 }
 // Algunos bancos entregan el PDF como una foto. Se lee aquí mismo, en el dispositivo, con Tesseract (licencia Apache 2.0)
@@ -961,7 +961,7 @@ function settle(r) {
   const hit = (r.totalAlts || [[r.total.toFixed(2), 1]]).map(([t, w]) => ({ t: toMoney(t), w, m: map.get(val(t)) })).filter(z => z.m).sort((a, b) => a.m[0] - a.w - b.m[0] + b.w)[0]; if (!hit) return;
   rows.forEach((q, i) => { q.vals[q.k] = hit.m[1][i]; }); r.total = hit.t; r.match = true;
 }
-function showPdfFail(msg) { $('view-pdf').innerHTML = `<div class="card p-5 space-y-4"><h2 class="font-bold">No pude leer el estado de cuenta</h2><p class="text-sm text-slate-600">${msg}</p><p class="text-sm text-slate-600">Puedes escribir tú los datos del estado de cuenta. Son pocos: el total, la fecha de pago y tus consumos.</p><button onclick="manualStatement(pdfCard)" class="btn blue w-full">Escribirlo a mano</button><button onclick="switchTab('accounts')" class="btn gray w-full">Volver</button></div>`; switchTab('pdf'); }
+function showPdfFail(msg) { $('view-pdf').innerHTML = `<div class="card p-5 space-y-4"><h2 class="font-bold">No pude leer el estado de cuenta</h2><p class="text-sm text-slate-600">${msg}</p><p class="text-sm text-slate-600">Puedes escribir tú los datos del estado de cuenta. Son pocos: el total, la fecha de pago y tus consumos.</p><button onclick="manualStatement(pdfCard)" class="btn blue w-full">Escribirlo a mano</button><button onclick="openImport()" class="btn soft w-full">Pasarlo con una IA</button><p class="text-xs text-slate-500">Si usas una IA, tapa antes tu cédula, tu dirección y el número de la tarjeta.</p><button onclick="switchTab('accounts')" class="btn gray w-full">Volver</button></div>`; switchTab('pdf'); }
 const MES3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const DATE_RE = /(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})|(\d{1,2})(?:\s*[-\/]\s*(\d{1,2})|\s*[-\/. ]\s*(?:de\s+)?((?:ene|jan|feb|mar|abr|apr|may|jun|jul|ago|aug|sep|set|oct|nov|dic|dec)[a-z]*))\.?(?:\s*[-\/]\s*(\d{4}|\d{2})(?!\d)|\s+(?:de\s+|del\s+)?(20\d{2})(?!\d))?|\b(ene|jan|feb|mar|abr|apr|may|jun|jul|ago|aug|sep|set|oct|nov|dic|dec)[a-z]*\s?[-\/]\s?(\d{1,2})(?!\d)/i, MONEY_RE = /[-−(]?\s?\$?\s?(?:\d{1,3}(?:[.,]\d{3})+|\d+)[.,]\d{2}(?!\d|[.,]\d)\s?(?:-|CR\b|\))?/gi;
 function toDate(m, refYm) {
@@ -976,30 +976,46 @@ function parseStatement(lines, card, photo) {
   // Busca una etiqueta y toma el dato a su derecha o, si no hay, el más cercano en las líneas de abajo
   const find = (labels, get) => { for (const re of labels) for (let i = 0; i < lines.length; i++) {
       const n = norm(lines[i].text), m = n.match(re); if (!m) continue; const here = get(lines[i].text.slice(m.index + m[0].length)); if (here !== null) return here;
-      const key = m[0].split(' ')[0], x = (lines[i].items.find(q => norm(q.s).includes(key)) || lines[i].items[0]).x;
-      for (let j = i + 1; j <= i + 3 && j < lines.length; j++) { const c = lines[j].items.map((q, k) => ({ v: get(q.s) ?? get(lines[j].items.slice(k, k + 3).map(z => z.s).join(' ')), d: Math.abs(q.x - x) })).filter(q => q.v !== null && q.d < 90).sort((a, b) => a.d - b.d)[0]; if (c) return c.v; }
+      let off = 0, at = lines[i].items[0], at0 = 0; for (const q of lines[i].items) { if (off > m.index) break; if (off + q.s.length > m.index) { at = q; at0 = off; } off += q.s.length + 1; } const inner = Math.min(1, Math.max(0, m.index - at0) / Math.max(1, at.s.length)), x = at.x + (at.r - at.x) * inner;
+      for (let j = i + 1; j <= i + 3 && j < lines.length; j++) { const c = lines[j].items.map((q, k) => ({ v: get(q.s) ?? get(lines[j].items.slice(k, k + 6).map(z => z.s).join(' ')), d: Math.abs(q.x - x) })).filter(q => q.v !== null && q.d < 90).sort((a, b) => a.d - b.d)[0]; if (c) return c.v; }
     } return null; };
   const money = t => { const m = t.match(MONEY_RE); return m ? Math.abs(toMoney(m[0])) : null; }, date = t => { const m = t.match(DATE_RE); return m && toDate(m, ref) || null; };
-  const cutD = find([/fecha (de |del )?corte/, /corte al/, /fecha (de )?emision/], date), due = find([/fecha (maxima|limite|tope)( de| para)?( pago| pagar)?/, /(pagar|pague|pago) (hasta|antes)( del| el)?/, /fecha (de )?(vencimiento|pago)/], date);
-  const total = find([/total (de )?pago de contado/, /(valor |monto |saldo )?total a pagar/, /pago (total|de contado)/, /(deuda|saldo) total/, /saldo (actual|a la fecha)/], money), min = find([/(valor |pago |monto )?minimo( a pagar)?/], money);
+  const cutD = find([/fecha (de |del )?corte/, /corte (al|hasta)/, /fecha (de )?(emision|cierre)/, /^(tu |proximo )?corte\b/, /(periodo|desde)\b.*?\b(al|hasta)\b/], date), due = find([/fecha (maxima|limite|tope)( de| para)?( pago| pagar)?/, /(pagar|pague|paga|pago) (hasta|antes)( del?| el)?/, /fecha (de )?(vencimiento|pago)/], date);
+  const total = find([/total (de )?pago de contado/, /(valor |monto |saldo )?total a pagar/, /pago (total|de contado)/, /total (facturado|del periodo|del mes|estado)/, /(valor|monto) a pagar\s*[:$]/, /(deuda|saldo) total/, /saldo (actual|a la fecha)/], money), min = find([/(valor |pago |monto )?minimo( a pagar)?/], money);
   const iso = isoToday(), raw = []; let cut = cutD ? ymNum(cutD) : cutOf(card, { date: iso }) - 1;
   if (due && dueYm(card, cut) !== ymNum(due) && (!cutD || cutD >= due || Math.abs(+cutD.slice(8) - card.corte) > 6)) cut = ymNum(due) - (card.pago > card.corte ? 0 : 1);
-  for (const l of lines) {
-    const m = l.text.match(DATE_RE); if (!m || m.index > 25) continue; const d = toDate(m, cut); if (!d || dayNum(d) > dayNum(iso) + 40 || dayNum(d) < dayNum(iso) - 800) continue;
-    let rest = l.text.slice(m.index + m[0].length); const second = rest.match(DATE_RE); if (second && second.index < 4) rest = rest.slice(second.index + second[0].length);
-    const amounts = [...rest.matchAll(MONEY_RE)].map(q => q[0]); if (!amounts.length) continue;
-    const type = rest.slice(0, rest.indexOf(amounts[0])).match(/\sN\/C\s*$/i) ? 'N/C' : ''; let desc = rest.slice(0, rest.indexOf(amounts[0])).replace(/\$/g, '').replace(/\s+/g, ' ').trim().replace(/^\S*\d{3,}\S*\s+/, '').replace(/\s+(CONS|DIF|PAGO|AV|INT|\S{0,2}\/[DC])$/i, '');
-    const cu = desc.match(/\s(\d{1,2})\/(\d{1,2})$/), inst = cu && +cu[2] > 1 && +cu[1] >= 1 && +cu[1] <= +cu[2] ? { n: +cu[1], of: +cu[2] } : null; if (inst) desc = desc.slice(0, cu.index).trim(); const op = /\s(CONS|DIF|N\/[DC])\s*$/i.test(rest.slice(0, rest.indexOf(amounts[0]))); if (!/[a-z]{3}/i.test(desc) || !op && /\b(total|saldo|cupo|limite|minimo|corte)\b/.test(norm(desc))) continue;
-    const at = amounts.map(a => { const it = l.items.find(q => q.s.includes(a.trim())); return it ? it.r : null; }), alts = amounts.map(a => l.items.find(q => q.alts && q.s === a.replace(/[^\d.,]/g, ''))?.alts); raw.push({ d, desc, amounts, at, inst, alts, type });
-  }
+  const words = t => /[a-z]{3}/i.test(t), cuotaOf = t => { // "4/12", "04 de 12", "(4/12)", "Cuota 4 de 12"
+    const c = t.match(/(?:cuotas?|dif(?:erido)?\.?|no\.?|n[°º.]?)\s*(?:no\.?\s*)?\(?(\d{1,2})\s*(?:\/|-|de)\s*(\d{1,2})\)?/i) || t.match(/\((\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\)/) || t.match(/(?:^|\s)(\d{1,2})\s+de\s+(\d{1,2})(?=\s|$)/i) || t.match(/(?:^|\s)(\d{1,2})\/(\d{1,2})(?=\s*$)/);
+    return c && +c[2] >= 1 && +c[2] <= 72 && +c[1] >= 1 && +c[1] <= +c[2] ? { n: +c[1], of: +c[2], text: c[0] } : null; };
+  lines.forEach((l, li) => {
+    const m = l.text.match(DATE_RE); if (!m || m.index > 25) return; const d = toDate(m, cut); if (!d || dayNum(d) > dayNum(iso) + 40 || dayNum(d) < dayNum(iso) - 2200) return;
+    let rest = l.text.slice(m.index + m[0].length); const second = rest.match(DATE_RE); if (second && second.index < 4 && toDate(second, cut)) rest = rest.slice(second.index + second[0].length);
+    const found = [...rest.matchAll(MONEY_RE)], amounts = found.map(q => q[0]); if (!amounts.length) return;
+    const first = found[0].index, last = found.at(-1).index + amounts.at(-1).length, gaps = []; let from = 0; for (const q of found) { gaps.push(rest.slice(from, q.index)); from = q.index + q[0].length; } gaps.push(rest.slice(from));
+    let inst = null; for (let g = 0; g < gaps.length && !inst; g++) { inst = cuotaOf(gaps[g].replace(/\s+[+$-]?\s*$/, '').replace(/\s(CONS|DIF|AV|N\/[DC])\s*$/i, '')); if (inst) gaps[g] = gaps[g].replace(inst.text, ' '); } if (inst?.of < 2) inst = null;
+    const tidyText = t => t.replace(/\$|\bUS[D$]?\b/g, '').replace(/\s+/g, ' ').trim().replace(/^[^\wÀ-ÿ]+\s*/, '').replace(/^\S*\d{3,}\S*\s+(?=\S)/, '').replace(/\s+(CONS|DIF|PAGO|AV|INT|\S{0,2}\/[DC])$/i, '').replace(/[\s·+\-–—(]+$/, '').trim();
+    const op = /\s(CONS|DIF|N\/[DC])\s*$/i.test(rest.slice(0, first)), type = /\sN\/C\s*$/i.test(rest.slice(0, first)) ? 'N/C' : '';
+    let desc = tidyText(gaps[0]); for (let g = 1; g < gaps.length && !words(desc); g++) desc = tidyText(gaps[g]);
+    if (!words(desc)) { const up = lines[li - 1]; if (up && words(up.text) && !up.text.match(MONEY_RE) && !(up.text.match(DATE_RE)?.index < 6) && li > 1) desc = tidyText(up.text); } // el nombre va en la línea de arriba
+    if (!words(desc) || !op && /^(total|sub ?total|saldo|cupo|limite|minimo|corte|fecha|periodo|pag(a|ar|ue) (hasta|antes))\b/.test(norm(desc))) return;
+    const at = amounts.map(a => { const it = l.items.find(q => q.s.includes(a.trim())) || l.items.find(q => q.s.includes(a.replace(/[^\d.,]/g, ''))); return it ? it.r : null; }), alts = amounts.map(a => l.items.find(q => q.alts && q.s === a.replace(/[^\d.,]/g, ''))?.alts); raw.push({ d, desc, amounts, at, inst: inst && { n: inst.n, of: inst.of }, alts, type });
+  });
   // Con varias cantidades en una línea se usa la columna donde caen las líneas de una sola cantidad
   const edges = raw.filter(q => q.amounts.length === 1 && q.at[0]).map(q => q.at[0]), mode = edges.sort((a, b) => edges.filter(z => Math.abs(z - b) < 6).length - edges.filter(z => Math.abs(z - a) < 6).length)[0];
   const own = state.txs.filter(t => t.type === 'gasto' && t.pay === 'tc:' + card.nombre), used = new Set();
-  const rows = raw.map(q => {
-    const sure = q.alts.findIndex(Boolean); let k = sure >= 0 ? sure : q.amounts.length - 1; if (sure < 0 && mode && q.amounts.length > 1) { const best = q.at.map((v, i) => [v === null ? 1e9 : Math.abs(v - mode), i]).sort((a, b) => a[0] - b[0])[0]; if (best[0] < 8) k = best[1]; }
-    const vals = q.amounts.map(a => photo ? Math.abs(toMoney(a)) : toMoney(a)), v = vals[k], credit = v < 0 || q.type === 'N/C' || /^(su )?(pago|abono|gracias por su pago|nota de credito|devolucion|reverso)/.test(norm(q.desc));
+  const isCredit = (q, v) => v < 0 || q.type === 'N/C' || /^(su )?(pago|abono|gracias por su pago|nota de credito|devolucion|reverso)/.test(norm(q.desc)), vals = raw.map(q => q.amounts.map(a => photo ? Math.abs(toMoney(a)) : toMoney(a)));
+  const pick = raw.map(q => { const sure = q.alts.findIndex(Boolean); let k = photo && sure >= 0 ? sure : q.amounts.length - 1; if (mode && q.amounts.length > 1 && !(photo && sure >= 0)) { const best = q.at.map((v, i) => [v === null ? 1e9 : Math.abs(v - mode), i]).sort((a, b) => a[0] - b[0])[0]; if (best[0] < 8) k = best[1]; } return k; });
+  // Si el total del banco se conoce, prueba cada columna y se queda con la que suma igual
+  if (total !== null && raw.some(q => q.amounts.length > 1)) {
+    const sumOf = ks => Math.round(raw.reduce((a, q, i) => a + (isCredit(q, vals[i][ks[i]]) ? 0 : vals[i][ks[i]]), 0) * 100), goal = Math.round(total * 100), cols = [];
+    for (const e of raw.flatMap(q => q.at).filter(Boolean)) if (!cols.some(c => Math.abs(c - e) < 8)) cols.push(e);
+    const tries = [pick, ...cols.map(e => raw.map((q, i) => { const k = q.at.findIndex(a => a && Math.abs(a - e) < 8); return k >= 0 ? k : pick[i]; })), raw.map(() => 0), raw.map(q => q.amounts.length - 1)], diff = ks => Math.abs(sumOf(ks) - goal), best = tries.sort((a, b) => diff(a) - diff(b))[0];
+    if (diff(best) === 0 || photo && diff(best) < goal * .1) best.forEach((k, i) => { pick[i] = k; });
+  }
+  const rows = raw.map((q, i) => {
+    const k = pick[i], v = vals[i][k], credit = isCredit(q, v);
     const dup = credit ? null : own.find(t => !used.has(t.id) && Math.abs(t.amount - Math.abs(v)) < .005 && (t.cut === ymStr(cut) || Math.abs(dayNum(t.date) - dayNum(q.d)) <= 4)); if (dup) used.add(dup.id);
-    return { date: q.d, desc: q.desc.slice(0, 60), vals: vals.map(Math.abs), k, alts: q.alts, left: q.inst && !credit ? q.inst.of - q.inst.n : 0, inst: q.inst, plan: true, credit, dup: dup?.id || '', cat: guessCat(q.desc, Math.abs(v)), on: !credit && !dup && Math.abs(v) > 0 };
+    return { date: q.d, desc: q.desc.slice(0, 60), vals: vals[i].map(Math.abs), k, alts: q.alts, left: q.inst && !credit ? q.inst.of - q.inst.n : 0, inst: q.inst, plan: true, credit, dup: dup?.id || '', cat: guessCat(q.desc, Math.abs(v)), on: !credit && !dup && Math.abs(v) > 0 };
   });
   // Dos cuotas iguales pueden estar juntas en un solo gasto fijo
   for (const r of rows) if (r.cat !== '!' && r.left) { const same = rows.filter(q => q.desc === r.desc && q.left === r.left); if (same.length > 1 && state.budget.gastosFijos.some(g => Math.abs(changed(g, nowYm()) - same.reduce((a, q) => a + q.vals[q.k], 0)) < .2)) same.forEach(q => q.cat = '!'); }
@@ -1015,6 +1031,7 @@ function guessCat(desc, v) {
 function manualStatement(i) { pdfCard = i; const c = state.cards[i]; pdfData = { rows: [], manual: true, total: null, min: null, cut: cutOf(c, { date: isoToday() }) - 1, due: '' }; addStmtRow(); }
 function keepHead() { const p = pdfData; if (!$('pdTotal') || !p) return; p.total = num($('pdTotal').value); p.min = $('pdMin').value === '' ? null : num($('pdMin').value); if (validYm($('pdCut').value)) p.cut = ymNum($('pdCut').value); if (validDate($('pdDue').value)) p.due = $('pdDue').value; }
 function addStmtRow(click) { if (click) keepHead(); const p = pdfData, d = cutDate(state.cards[pdfCard], p.cut); p.rows.push({ manual: true, date: d, desc: '', vals: [0], k: 0, credit: false, dup: '', cat: OTHER.gasto, on: true, left: 0, plan: true }); renderPdf(); if (click) $('view-pdf').querySelector(`[data-row="${p.rows.length - 1}"]`).scrollIntoView({ block: 'center' }); }
+function editStmtRow(i) { keepHead(); const r = pdfData.rows[i]; r.manual = r.edited = true; r.vals = [r.vals[r.k]]; r.k = 0; r.on = true; renderPdf(); $('view-pdf').querySelector(`[data-row="${i}"]`).scrollIntoView({ block: 'center' }); }
 function delStmtRow(i) { keepHead(); pdfData.rows.splice(i, 1); renderPdf(); }
 function stmtRowManual(r, i, cats) {
   const f = (k, l, t, v, x) => `<label class="lbl">${l}<input type="${t}" value="${esc(v)}" ${x} class="field"></label>`;
@@ -1024,14 +1041,14 @@ function stmtRowManual(r, i, cats) {
 const catPick = (r, i, cats) => `<select onchange="pdfData.rows[${i}].cat=this.value;$('plan_${i}')?.classList.toggle('hidden',this.value==='!');pdfSum()" class="field" style="padding:.5rem" aria-label="Categoría">${cats.map(q => `<option value="${esc(q)}" ${q === r.cat ? 'selected' : ''}>${esc(q)}</option>`).join('')}<option value="!" ${r.cat === '!' ? 'selected' : ''}>Ya está en gastos fijos</option></select>`;
 function renderPdf() {
   const p = pdfData, c = state.cards[pdfCard], cats = catsOf(state.budget, 'gasto'), start = state.budget.inicio + '-01', early = p.rows.some(r => r.date < start);
-  $('view-pdf').innerHTML = `<h2 class="text-lg font-bold px-1">${p.manual ? 'Escribe tu estado de cuenta' : 'Revisa tu estado de cuenta'}</h2><div class="card p-4 space-y-3"><h3 class="text-sm font-bold">💳 ${esc(c.nombre)}</h3><p class="text-xs text-slate-500">${p.manual ? 'Copia estos datos de tu estado de cuenta.' : 'Compara estos datos con el PDF y corrígelos si hace falta.'}</p>${p.photo ? (p.match ? '<p class="rounded-xl p-3 text-xs font-semibold" style="background:#cdf3e3;color:#07623f">✓ Los consumos suman igual que el total del banco.</p>' : '<p class="note">Lo leí de una foto y la suma no coincide con el total. Compara cada monto con tu PDF.</p>') : ''}<div id="pdErr"></div>
+  $('view-pdf').innerHTML = `<h2 class="text-lg font-bold px-1">${p.manual ? 'Escribe tu estado de cuenta' : 'Revisa tu estado de cuenta'}</h2><div class="card p-4 space-y-3"><h3 class="text-sm font-bold">💳 ${esc(c.nombre)}</h3><p class="text-xs text-slate-500">${p.manual ? 'Copia estos datos de tu estado de cuenta.' : 'Compara estos datos con el PDF y corrígelos si hace falta.'}</p>${!p.manual && p.rows.length && p.total !== null ? (p.match ? '<p class="rounded-xl p-3 text-xs font-semibold" style="background:#cdf3e3;color:#07623f">✓ Los consumos suman igual que el total del banco.</p>' : `<p class="note">La suma no coincide con el total. Compara cada monto con tu PDF${p.photo ? ', porque lo leí de una foto' : ''}. También pasa si arrastras saldo de un mes anterior.</p>`) : ''}<div id="pdErr"></div>
       <div class="grid grid-cols-2 gap-2"><label class="lbl">Total a pagar ($)<input id="pdTotal" type="number" inputmode="decimal" min="0" step="0.01" value="${p.total ?? ''}" class="field"></label><label class="lbl">Pago mínimo ($)<input id="pdMin" type="number" inputmode="decimal" min="0" step="0.01" value="${p.min ?? ''}" class="field"></label>
       <label class="lbl">Mes del corte<input id="pdCut" type="month" value="${ymStr(p.cut)}" class="field"></label><label class="lbl">Pagar hasta<input id="pdDue" type="date" value="${p.due || dueDate(c, p.cut)}" class="field"></label></div></div>
     <div class="card p-4 space-y-3"><div class="flex justify-between gap-2"><h3 class="text-sm font-bold">${p.manual ? 'Consumos' : p.rows.length + ' movimientos encontrados'}</h3><span id="pdSum" class="text-sm font-bold shrink-0"></span></div><p class="text-xs text-slate-500">${p.manual ? 'Anota cada consumo o uno solo con el total. En compras a plazos, escribe solo la cuota de ahora.' : 'Solo se guardan los marcados.'}</p>
       ${early ? `<p class="note">Los consumos anteriores a ${ymName(ymNum(state.budget.inicio)).toLowerCase()} se cuentan en ese mes, porque los pagarás con tu dinero de ahora.</p>` : ''}
       ${p.rows.map((r, i) => r.manual ? stmtRowManual(r, i, cats) : `<div class="border border-slate-200 rounded-xl p-3 space-y-2 text-xs"><label class="flex gap-3 items-start"><input type="checkbox" ${r.on ? 'checked' : ''} onchange="pdfData.rows[${i}].on=this.checked;pdfSum()" class="w-5 h-5 shrink-0"><span class="min-w-0 flex-1"><b class="block break-words">${esc(r.desc)}</b><span class="text-slate-500">${r.inst ? `Cuota ${r.inst.n} de ${r.inst.of}` : nice(r.date)}${r.credit ? ' · pago o devolución' : r.dup ? ' · ya lo registraste' : ''}</span></span>${r.vals.length > 1 ? `<select onchange="pdfData.rows[${i}].k=+this.value;pdfSum()" class="field" style="width:6.5rem;padding:.4rem" aria-label="Monto">${r.vals.map((v, k) => `<option value="${k}" ${k === r.k ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select>` : `<b class="shrink-0">${fmt(r.vals[0])}</b>`}</label>
-        ${r.credit || r.dup ? '' : catPick(r, i, cats) + (r.left ? `<label id="plan_${i}" class="flex gap-3 items-start pt-1 ${r.cat === '!' ? 'hidden' : ''}"><input type="checkbox" ${r.plan ? 'checked' : ''} onchange="pdfData.rows[${i}].plan=this.checked" class="w-5 h-5 shrink-0"><span>Agregar ${r.left === 1 ? 'la que falta' : `las ${r.left} que faltan`} a mis gastos fijos</span></label>` : '')}</div>`).join('')}
-      ${p.manual || p.photo ? '<button type="button" onclick="addStmtRow(true)" class="btn soft w-full">+ Agregar un consumo</button>' : ''}</div>
+        ${r.credit || r.dup ? '' : `<button type="button" onclick="editStmtRow(${i})" class="text-xs font-semibold text-[var(--p)] py-1">Corregir nombre o monto</button>` + catPick(r, i, cats) + (r.left ? `<label id="plan_${i}" class="flex gap-3 items-start pt-1 ${r.cat === '!' ? 'hidden' : ''}"><input type="checkbox" ${r.plan ? 'checked' : ''} onchange="pdfData.rows[${i}].plan=this.checked" class="w-5 h-5 shrink-0"><span>Agregar ${r.left === 1 ? 'la que falta' : `las ${r.left} que faltan`} a mis gastos fijos</span></label>` : '')}</div>`).join('')}
+      <button type="button" onclick="addStmtRow(true)" class="btn soft w-full">+ Agregar un consumo</button></div>
     <div class="flex gap-2"><button onclick="switchTab('accounts')" class="btn gray">Cancelar</button><button onclick="savePdf()" class="btn teal flex-1">Guardar</button></div>`; pdfSum(); switchTab('pdf');
 }
 function pdfSum() { $('pdSum').textContent = fmt(pdfData.rows.filter(r => r.on && r.cat !== '!').reduce((a, r) => a + r.vals[r.k], 0)); }
@@ -1041,7 +1058,7 @@ function savePdf() {
   const start = state.budget.inicio + '-01', names = new Set(state.budget.gastosFijos.map(g => norm(g.nombre))); let n = 0, later = 0;
   if (pdfData.rows.some(r => r.manual && r.vals[0] && !r.desc.trim())) { $('pdErr').innerHTML = '<div class="warn">Escribe qué compraste en cada consumo.</div>'; return scrollTo(0, 0); }
   for (const r of pdfData.rows) {
-    if (r.manual || r.inst?.n > 1) r.date = cutDate(c, ymNum(cut)); // una cuota cuenta en el mes de su corte, no en el de la compra
+    if (r.manual && !r.edited || r.inst?.n > 1) r.date = cutDate(c, ymNum(cut)); // una cuota cuenta en el mes de su corte, no en el de la compra
     if (r.dup) { const t = state.txs.find(t => t.id === r.dup); if (t) t.cut = cut; }
     if (!r.on || r.cat === '!' || !r.vals[r.k]) continue; const early = r.date < start; n++;
     state.txs.push({ id: newId(), type: 'gasto', amount: r2(r.vals[r.k]), cat: catsOf(state.budget, 'gasto').includes(r.cat) ? r.cat : OTHER.gasto, acc: '', date: early ? start : r.date, note: (early ? `${r.date.slice(8)}/${r.date.slice(5, 7)} ` : '') + r.desc, pay: 'tc:' + c.nombre, cut });
