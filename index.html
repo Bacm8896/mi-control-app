@@ -153,7 +153,7 @@ button:focus-visible,summary:focus-visible,.chip:focus-visible{outline:3px solid
 
 <script>
 'use strict';
-const VERSION = '1.4.0', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
+const VERSION = '1.4.1', VERSION_DATE = '31/12/2026', KEY = 'mi_control_v3';
 const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const OTHER = { gasto: 'Otro gasto', ingreso: 'Otro ingreso' };
@@ -678,6 +678,24 @@ const localDay = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pa
 const loggedDays = () => new Set([...(state.days || []), ...state.txs.map(t => +t.id.split('_')[1]).filter(Boolean).map(localDay)]);
 function streak() { const s = loggedDays(); let d = dayNum(isoToday()), n = 0; if (!s.has(dayStr(d))) d--; while (s.has(dayStr(d))) { n++; d--; } return n; }
 function noSpend() { state.days = [...(state.days || []).slice(-400), isoToday()]; save(); render(); toast('¡Día sin gastos! Bien ahí.'); }
+// Consumos de tarjeta agrupados en una línea que se abre para ver el detalle
+const isCard = t => !!t.pay?.startsWith('tc:');
+const cardItems = txs => sorted(txs).map(t => row(`${esc(t.note || t.cat)}${t.cat !== OTHER.gasto && t.note ? ` <span class="text-slate-500">· ${esc(t.cat)}</span>` : ''}`, (t.type === 'ingreso' ? '−' : '') + fmt(t.amount))).join('');
+const openCards = new Set();
+const cardFold = (key, head, body) => `<details class="border-b border-slate-100" ${openCards.has(key) ? 'open' : ''} ontoggle="openCards[this.open?'add':'delete'](this.dataset.k)" data-k="${esc(key)}"><summary class="py-1.5">${head}</summary><div class="bg-slate-50 rounded-xl p-3 mb-2">${body}</div></details>`;
+function cardRows(x) { // solo lo que no está ya dentro de un gasto variable o diario
+  const caps = new Set(x.caps.map(t => t.nombre)), all = x.all.filter(t => t.type === 'gasto' && !t.acc && isCard(t));
+  return state.cards.map(c => {
+    const mine = all.filter(t => t.pay === 'tc:' + c.nombre), own = mine.filter(t => !caps.has(t.cat)), inside = r2(sum(mine) - sum(own)); if (!own.length) return '';
+    return cardFold('d|' + c.nombre, `<span class="justify-between gap-3" style="display:inline-flex;vertical-align:top;width:calc(100% - 1.2rem)"><span class="text-slate-600 min-w-0">Tarjeta ${esc(c.nombre)}</span><span class="font-semibold shrink-0 ${RED}">−${fmt(r2(sum(own)))}</span></span>`,
+      cardItems(own) + (inside ? `<p class="pt-2 text-slate-600">Otros ${fmt(inside)} de esta tarjeta ya están en tus gastos variables y diarios.</p>` : ''));
+  }).join('');
+}
+function cardPayDetail(p) { // qué consumos forman el pago de la tarjeta
+  const c = state.cards.find(c => c.nombre === p.card), list = state.txs.filter(t => t.pay === 'tc:' + p.card && cutOf(c, t) === p.cut), gap = r2(p.monto - statement(c, p.cut).own);
+  return cardFold('p|' + p.card + p.cut, '<span class="font-semibold text-[var(--p)]">Ver consumos de este pago</span>',
+    cardItems(list) + (gap ? row(gap > 0 ? 'Del total del banco, sin detallar aquí' : 'Registrado de más frente al banco', fmt(Math.abs(gap)), 'text-amber-800') : '') + '<p class="pt-2 text-slate-600">Este pago es un recordatorio. Lo que se resta de tu dinero libre son los consumos, una sola vez.</p>');
+}
 function renderHome() {
   const x = compute(month), w = when(), key = ymStr(month), closed = key in state.closed, dest = state.closed[key], name = MONTHS[month % 12].toLowerCase(), d = new Date().getDate();
   const pays = state.budget.ingresos.filter(i => i.rol), decs = pays.flatMap(i => decimosAt(i, month));
@@ -712,10 +730,10 @@ function renderHome() {
     ${row('Ingresos fijos', fmt(x.income - x.expected))}${x.expected ? row('Por cobrar, estimado', '+' + fmt(x.expected), 'text-amber-800') : ''}${pays.map(i => { const v = rolAt(i, rolMonth(i, month)); return v ? `<details class="py-1.5 border-b border-slate-100"><summary class="font-semibold text-[var(--p)]">Ver rol de ${esc(i.nombre)}${i.rol.cobro === 'siguiente' ? `, cobrado en ${MONTHS[(month + 11) % 12].toLowerCase()}` : ''}</summary><div class="bg-slate-50 rounded-xl p-3 mt-2">${rolRows(v)}${i.rol.comisiona === 'si' && i.rol.sector === 'privado' ? `<button onclick="askCommission(${state.budget.ingresos.indexOf(i)},${rolMonth(i, month)})" class="btn gray w-full mt-2">${v.comReal ? 'Corregir' : 'Anotar'} comisión de ${MONTHS[rolMonth(i, month) % 12].toLowerCase()}</button>` : ''}${(t => t ? `<p class="pt-2 text-slate-600">El IESS te habrá descontado ${fmt(t)} de tus décimos hasta este rol. Guarda tus roles por si se ordena devolverlo.</p>` : '')(decimoTaxed(i, rolMonth(i, month)))}</div></details>` : ''; }).join('')}${row('Dinero recibido', '+' + fmt(x.extra), GREEN)}
     ${x.carry ? row(x.carry < 0 ? 'Exceso del mes anterior' : 'Sobrante del mes anterior', (x.carry > 0 ? '+' : '') + fmt(x.carry), x.carry < 0 ? RED : GREEN) : ''}
     ${row('Gastos fijos', '−' + fmt(x.fixed), RED)}${row('Aportes a tus cuentas', '−' + fmt(x.saving), 'text-[var(--p)]')}
-    ${row(closed ? 'Gastado en variables y diarios' : 'Reservado para variables y diarios', '−' + fmt(closed ? x.inCaps : x.reserved), RED)}${row('Otros gastos', '−' + fmt(x.other), RED)}
+    ${row(closed ? 'Gastado en variables y diarios' : 'Reservado para variables y diarios', '−' + fmt(closed ? x.inCaps : x.reserved), RED)}${cardRows(x)}${row('Otros gastos', '−' + fmt(r2(x.other - sum(x.all.filter(t => t.type === 'gasto' && !t.acc && isCard(t) && state.cards.some(c => t.pay === 'tc:' + c.nombre) && !x.caps.some(q => q.nombre === t.cat))))), RED)}
     <div class="flex justify-between pt-2 text-sm font-bold"><span>${closed ? 'Resultado' : 'Libre'}</span><span>${fmt(hero)}</span></div>
     <button id="btnClose" onclick="${closed ? 'reopenMonth()' : 'askClose()'}" ${closed || canClose ? '' : 'disabled'} class="btn w-full mt-3 ${!closed && canClose ? 'blue' : 'gray'} ${closed || canClose ? '' : 'text-slate-500'}">${closed ? 'Reabrir ' + name : canClose ? 'Cerrar ' + name : `Podrás cerrar desde el 25 de ${name}`}</button></div>
-  ${notesCard(x.all.filter(t => t.type === 'gasto' && !t.acc && dailyCats().includes(t.cat)), `Gastos diarios de ${name}`, 5)}
+  ${notesCard(x.all.filter(t => t.type === 'gasto' && !t.acc && !isCard(t) && dailyCats().includes(t.cat)), `Gastos diarios de ${name}`, 5)}
   <div class="card p-4"><div class="flex justify-between mb-3"><h2 class="text-sm font-bold">Últimos movimientos</h2><button onclick="switchTab('history')" class="text-xs font-semibold text-[var(--p)]">Ver todo</button></div>
     <div class="space-y-2">${sorted(x.all).slice(0, 4).map(t => txRow(t)).join('') || `<p class="text-xs text-slate-500 text-center py-3">Aún no hay movimientos en ${name}.</p>`}</div></div>`;
 }
@@ -780,7 +798,7 @@ function paymentsCard() {
     ${payList.map((p, i) => { const due = p.dia ? ymStr(month) + '-' + pad(p.dia) : '', gap = due ? dayNum(due) - dayNum(iso) : null;
       const st = p.done ? 'Pagado' : !due ? 'Sin fecha' : gap < 0 ? `Venció el ${p.dia}` : gap === 0 ? 'Vence hoy' : gap <= 3 ? `Vence en ${gap} día${gap > 1 ? 's' : ''}` : `Vence el ${p.dia}`;
       return `<div class="row items-center"><label class="flex items-center gap-3 min-w-0 py-1.5">${p.tope ? `<span class="w-5 text-center shrink-0">${p.done ? '✅' : '🧾'}</span>` : `<input type="checkbox" ${p.done ? 'checked' : ''} onchange="setPaid(${i},this.checked)" class="w-5 h-5 shrink-0">`}<span class="min-w-0"><span class="block font-semibold ${p.done ? 'text-slate-500' : ''}">${esc(p.nombre)}</span><span class="${!p.done && gap !== null && gap <= 3 ? RED + ' font-semibold' : 'text-slate-500'}">${st}</span></span></label>
-        ${p.tope && !p.done ? `<button onclick="payTope(${i})" class="btn gray shrink-0" style="padding:.5rem .75rem;font-size:.75rem">Registrar</button>` : `<span class="font-semibold shrink-0">${fmt(p.tope ? compute(month).caps.find(t => t.nombre === p.nombre).spent : p.monto)}</span>`}</div>`; }).join('')}</div>`;
+        ${p.tope && !p.done ? `<button onclick="payTope(${i})" class="btn gray shrink-0" style="padding:.5rem .75rem;font-size:.75rem">Registrar</button>` : `<span class="font-semibold shrink-0">${fmt(p.tope ? compute(month).caps.find(t => t.nombre === p.nombre).spent : p.monto)}</span>`}</div>${p.card ? cardPayDetail(p) : ''}`; }).join('')}</div>`;
 }
 function setPaid(i, on) { const q = payList[i]; if (q.card) { setStatement(q.card, q.cut, { paid: on }); state.pending++; save(); return render(); } const k = ymStr(month), n = payList[i].nombre, a = (state.paid[k] || []).filter(x => x !== n); if (on) a.push(n); state.paid[k] = a; state.pending++; save(); render(); }
 function payTope(i) { const p = payList[i]; resetForm(); $('fCat').value = p.nombre; defaultAccount(); setFac(''); $('fAmount').value = ''; switchTab('add'); $('fAmount').focus(); }
